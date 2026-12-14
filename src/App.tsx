@@ -7,18 +7,53 @@ type Player = { id: string; username: string; cups_count: number; is_admin: bool
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset';
 
 function readableError(error: unknown): string {
-  if (error && typeof error === 'object' && 'message' in error) {
-    const message = String((error as { message: unknown }).message);
-    const known: Record<string, string> = {
-      'Invalid login credentials': 'E-mail ou senha incorretos.',
-      'Email not confirmed': 'Confirme seu e-mail antes de entrar.',
-      'User already registered': 'Este e-mail já possui cadastro. Faça login.',
-      'Password should be at least 6 characters': 'A senha precisa ter pelo menos 6 caracteres.',
-      'Failed to fetch': 'Não foi possível conectar ao Supabase. Verifique sua internet e tente novamente.',
-    };
-    return known[message] ?? message;
+  if (typeof error === 'string') {
+    const value = error.trim();
+    return value && value !== '{}' ? value : 'O Supabase retornou um erro sem descrição. Verifique a configuração de autenticação e os logs do projeto.';
   }
-  return 'Ocorreu um erro inesperado. Tente novamente.';
+
+  if (error instanceof Error) {
+    const message = error.message?.trim();
+    if (message && message !== '{}' && message !== '[object Object]') return translateError(message);
+  }
+
+  if (error && typeof error === 'object') {
+    const e = error as Record<string, unknown>;
+    const candidates = [e.message, e.msg, e.error_description, e.details, e.hint];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string') {
+        const value = candidate.trim();
+        if (value && value !== '{}' && value !== '[object Object]') return translateError(value);
+      }
+    }
+
+    const status = typeof e.status === 'number' ? e.status : undefined;
+    const code = typeof e.code === 'string' ? e.code : undefined;
+    const name = typeof e.name === 'string' ? e.name : undefined;
+    const context = e.context && typeof e.context === 'object'
+      ? e.context as Record<string, unknown>
+      : undefined;
+    const contextStatus = typeof context?.status === 'number' ? context.status : undefined;
+    const diagnostic = [
+      status || contextStatus ? 'HTTP ' + (status ?? contextStatus) : '',
+      code ? 'código ' + code : '',
+      name && name !== 'Error' ? name : '',
+    ].filter(Boolean).join(' • ');
+    if (diagnostic) return 'Falha na comunicação com o Supabase (' + diagnostic + '). Confira os logs de Authentication no painel Supabase.';
+  }
+
+  return 'O Supabase retornou uma resposta vazia ou inesperada. Abra os logs de Authentication no painel Supabase para identificar a causa.';
+}
+
+function translateError(message: string): string {
+  const known: Record<string, string> = {
+    'Invalid login credentials': 'E-mail ou senha incorretos.',
+    'Email not confirmed': 'Confirme seu e-mail antes de entrar.',
+    'User already registered': 'Este e-mail já possui cadastro. Faça login.',
+    'Password should be at least 6 characters': 'A senha precisa ter pelo menos 6 caracteres.',
+    'Failed to fetch': 'Não foi possível conectar ao Supabase. Verifique sua internet e tente novamente.',
+  };
+  return known[message] ?? message;
 }
 
 export default function App() {
@@ -149,6 +184,7 @@ export default function App() {
     setBusy(true);
     try {
       if (mode === 'signup') {
+        console.info('[Party of the Beach] Iniciando cadastro no Supabase Auth.');
         if (pass !== confirm) throw new Error('As senhas não coincidem.');
         if (nick.trim().length < 2) throw new Error('O apelido precisa ter pelo menos 2 caracteres.');
         if (!code.trim()) throw new Error('Informe o código exclusivo da festa.');
@@ -160,12 +196,17 @@ export default function App() {
             emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).toString(),
           },
         });
-        if (error) throw error;
+        if (error) {
+          console.error('[Party of the Beach] Erro no signUp:', error);
+          throw error;
+        }
+        if (!data.user) throw new Error('O Supabase não retornou um usuário após o cadastro. Confira os logs de Authentication.');
         if (data.session) {
           const { error: joinError } = await supabase.rpc('join_party', {
             p_code: code.trim(), p_username: nick.trim(),
           });
           if (joinError) {
+            console.error('[Party of the Beach] Conta criada, mas join_party falhou:', joinError);
             msg('Conta criada, mas não foi possível vinculá-la à festa: ' + readableError(joinError));
             return;
           }
