@@ -155,7 +155,10 @@ export default function App() {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password: pass,
-          options: { data: { username: nick.trim() } },
+          options: {
+            data: { username: nick.trim() },
+            emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).toString(),
+          },
         });
         if (error) throw error;
         if (data.session) {
