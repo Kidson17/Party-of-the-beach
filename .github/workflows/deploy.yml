@@ -27,7 +27,8 @@ jobs:
         run: |
           test -n "$VITE_SUPABASE_URL" || (echo "::error::Missing GitHub Actions secret VITE_SUPABASE_URL" && exit 1)
           test -n "$VITE_SUPABASE_ANON_KEY" || (echo "::error::Missing GitHub Actions secret VITE_SUPABASE_ANON_KEY" && exit 1)
-          echo "Supabase build variables are configured."
+          node -e "const u=new URL(process.env.VITE_SUPABASE_URL); if(u.protocol!=='https:' || u.pathname!=='/' || u.search || u.hash || !u.hostname.endsWith('.supabase.co')) { console.error('::error::VITE_SUPABASE_URL must be the root Project URL, e.g. https://project-ref.supabase.co (no /rest/v1 or /auth/v1)'); process.exit(1); }"
+          echo "Supabase build variables are configured and URL shape is valid."
       - name: Build application
         run: npm run build
         env:
