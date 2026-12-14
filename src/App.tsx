@@ -249,6 +249,7 @@ export default function App() {
   }
 
   if (!supabase) return <main className="auth"><h1>PARTY OF <b>THE BEACH</b></h1><p>{supabaseConfigError}</p></main>;
+  const client = supabase;
 
   if (!authReady || (user && profileLoading)) {
     return <main className="auth"><Waves/><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>Conectando à festa...</p></main>;
@@ -315,7 +316,7 @@ export default function App() {
     <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
     {toast && <aside role="alert">{toast}</aside>}
     {target && <div className="overlay"><section><button onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
-    {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await supabase.rpc('reset_party'); if (error) throw error; await loadProfile(); msg('Ranking zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
+    {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party'); if (error) throw error; await loadProfile(); msg('Ranking zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
     <footer>🌴 FEITO PARA UMA NOITE INESQUECÍVEL</footer>
   </main>;
 }
