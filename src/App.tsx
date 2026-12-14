@@ -98,7 +98,8 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (!supabase || !user) {
+    const client = supabase;
+    if (!client || !user) {
       setMe(null);
       setPlayers([]);
       return;
@@ -109,14 +110,14 @@ export default function App() {
       await loadProfile();
     };
     void load();
-    const channel = supabase.channel('party-ranking')
+    const channel = client.channel('party-ranking')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => { void load(); })
       .subscribe((status) => {
         if (status === 'CHANNEL_ERROR') msg('Não foi possível ativar a atualização ao vivo. Atualize a página.');
       });
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
+      void client.removeChannel(channel);
     };
   }, [user]);
 
@@ -297,6 +298,8 @@ export default function App() {
     <nav>{mode === 'login' ? <><button onClick={() => setMode('signup')}>Criar conta</button><button onClick={() => setMode('forgot')}>Esqueci a senha</button></> : <button onClick={() => setMode('login')}>Voltar ao login</button>}</nav>
     {toast && <aside role="alert">{toast}</aside>}
   </main>;
+
+  if (!me) return <main className="auth"><Waves/><p>Carregando seu perfil...</p>{toast && <aside role="alert">{toast}</aside>}</main>;
 
   return <main className="app">
     <header><Waves/> PARTY <b>OF THE BEACH</b><span/>{me.is_admin && <button onClick={() => setAdmin(!admin)}><Shield/> Admin</button>}<button onClick={logout}><LogOut/></button></header>
