@@ -253,6 +253,16 @@ export default function App() {
     return <main className="auth"><Waves/><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>Conectando à festa...</p></main>;
   }
 
+  if (user && mode === 'reset') {
+    return <main className="auth"><Waves/><small>SEGURANÇA DA CONTA</small><h1>NOVA<br/><b>SENHA</b></h1>
+      <form onSubmit={auth}>
+        <label>Nova senha</label><div className="pw"><input type={visible ? 'text' : 'password'} minLength={6} required value={pass} onChange={e => setPass(e.target.value)} /><button type="button" onClick={() => setVisible(!visible)}>{visible ? <EyeOff/> : <Eye/>}</button></div>
+        <label>Confirme a nova senha</label><input type={visible ? 'text' : 'password'} required value={confirm} onChange={e => setConfirm(e.target.value)} />
+        <button className="gold" disabled={busy}>{busy ? 'SALVANDO...' : 'ATUALIZAR SENHA'}</button>
+      </form>{toast && <aside role="alert">{toast}</aside>}
+    </main>;
+  }
+
   if (user && !me) {
     return <main className="auth">
       <Waves/><small>QUASE LÁ • ENTRE NA FESTA</small>
