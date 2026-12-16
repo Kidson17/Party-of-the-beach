@@ -94,6 +94,8 @@ export default function App() {
   const [adminPartyDetail, setAdminPartyDetail] = useState<AdminPartyDetail | null>(null);
   const [globalLoading, setGlobalLoading] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
+  const [newPartyName, setNewPartyName] = useState('');
+  const [createdPartyCode, setCreatedPartyCode] = useState('');
 
   const me = memberships.find(item => item.party_id === selectedPartyId) ?? null;
   const activePartyName = me?.parties?.name ?? 'Minha festa';
@@ -364,6 +366,33 @@ export default function App() {
     }
   }
 
+  async function createGlobalParty(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase || !globalAdmin) return;
+    const partyName = newPartyName.trim();
+    if (partyName.length < 3 || partyName.length > 60) return msg('O nome da festa deve ter entre 3 e 60 caracteres.');
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.rpc('platform_admin_create_party', { p_name: partyName });
+      if (error) throw error;
+      const created = data as { party_id: string; name: string; join_code: string };
+      setCreatedPartyCode(created.join_code);
+      setNewPartyName('');
+      await refreshGlobalAdmin();
+      msg('Festa criada! Você já é o administrador dela.');
+    } catch (error) {
+      msg(readableError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyCreatedPartyCode() {
+    if (!createdPartyCode) return;
+    try { await navigator.clipboard.writeText(createdPartyCode); msg('Código copiado!'); }
+    catch { msg('Não foi possível copiar automaticamente. Selecione e copie o código exibido.'); }
+  }
+
   async function inspectAdminParty(partyId: string) {
     if (!supabase || !globalAdmin) return;
     if (adminPartyDetail?.id === partyId) {
@@ -457,6 +486,8 @@ export default function App() {
       setGlobalAdminPanel(false);
       setGlobalOverview(null);
       setAdminPartyDetail(null);
+      setCreatedPartyCode('');
+      setNewPartyName('');
       setMode('login');
     }
   }
@@ -491,6 +522,22 @@ export default function App() {
           <article><small>PARTICIPAÇÕES</small><strong>{globalOverview.stats.memberships}</strong></article>
           <article><small>COPOS ATUAIS</small><strong>{globalOverview.stats.cups}</strong></article>
           <article><small>REGISTROS</small><strong>{globalOverview.stats.logs}</strong></article>
+        </section>
+        <section className="global-panel global-create-party">
+          <h2><PartyPopper/> CRIAR NOVA FESTA</h2>
+          <form onSubmit={createGlobalParty}>
+            <label htmlFor="global-party-name">Nome da nova festa</label>
+            <div className="global-create-row">
+              <input id="global-party-name" required minLength={3} maxLength={60} value={newPartyName} onChange={e => setNewPartyName(e.target.value)} placeholder="Ex.: Festa de Verão 2027" />
+              <button className="global-create-button" disabled={busy || globalLoading}>{busy ? "CRIANDO..." : <><Plus/> CRIAR FESTA</>}</button>
+            </div>
+            <small>Um código exclusivo será gerado automaticamente. Você será incluído como administrador da festa.</small>
+          </form>
+          {createdPartyCode && <div className="created-party-code">
+            <div><small>CÓDIGO EXCLUSIVO DA NOVA FESTA</small><strong>{createdPartyCode}</strong></div>
+            <button type="button" onClick={copyCreatedPartyCode}>COPIAR CÓDIGO</button>
+            <button type="button" className="dismiss-code" onClick={() => setCreatedPartyCode("")} aria-label="Fechar código">✕</button>
+          </div>}
         </section>
         <label className="global-search"><Search/><input value={globalQuery} onChange={e => setGlobalQuery(e.target.value)} placeholder="Pesquisar festas ou usuários..." /></label>
         <section className="global-panel">
