@@ -82,3 +82,21 @@ header select{max-width:105px;min-width:72px;background:#102d35;color:#f8df9c;bo
 
 .global-dashboard-nav{display:flex;gap:7px}
 .party-status-notice{margin:12px 0;padding:11px 13px;border:1px solid #e2b65d77;border-radius:10px;background:#7c572522;color:#ffdb91;font-size:11px;line-height:1.5}
+
+
+/* Global admin: detailed party inspection */
+.global-party-detail h3{margin:22px 0 10px;color:#f3d58f;font:600 14px Oswald;letter-spacing:.4px}
+.global-member-head,.global-member-row{display:grid;grid-template-columns:minmax(0,1fr) 70px minmax(90px,130px);gap:10px;align-items:center}
+.global-member-row{padding:11px 0;border-top:1px solid #ffffff16;font-size:11px}
+.global-member-row b{overflow-wrap:anywhere}
+.global-member-row strong{color:#f4d184;font:600 15px Oswald}
+.global-member-row span{color:#8bded3;font-size:8px;font-weight:800;letter-spacing:.4px;text-align:right}
+.global-user-row>div{display:grid;gap:4px;min-width:0}
+.global-user-row>div b{overflow-wrap:anywhere}
+.global-user-row>div small{font-size:9px;color:#8fb0a9;line-height:1.4}
+.global-party-detail .global-activity-row{padding:10px 0}
+@media(max-width:520px){
+  .global-member-head,.global-member-row{grid-template-columns:minmax(0,1fr) 42px minmax(76px,100px);gap:6px}
+  .global-member-row span{font-size:7px}
+  .global-user-row{grid-template-columns:minmax(0,1fr) 48px 48px;gap:6px}
+}
