@@ -52,6 +52,7 @@ function translateError(message: string): string {
     'Invalid login credentials': 'E-mail ou senha incorretos.',
     'Email not confirmed': 'Confirme seu e-mail antes de entrar.',
     'User already registered': 'Este e-mail já possui cadastro. Faça login.',
+    'Database error saving new user': 'Não foi possível criar a conta. Confira se o apelido já está em uso e tente novamente.',
     'Password should be at least 6 characters': 'A senha precisa ter pelo menos 6 caracteres.',
     'Failed to fetch': 'Não foi possível conectar ao Supabase. Verifique sua internet.',
     'As senhas não coincidem.': 'As senhas não coincidem.',
@@ -171,7 +172,7 @@ export default function App() {
       supabase.rpc('is_platform_admin'),
       supabase.rpc('my_account_username'),
       supabase.from('party_members')
-        .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name)')
+        .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name,status)')
         .order('joined_at', { ascending: false }),
     ]).then(([adminResult, usernameResult, membershipResult]) => {
       if (!active) return;
@@ -524,7 +525,7 @@ export default function App() {
         <label>Apelido único da conta</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)} />
         <label>Código exclusivo da festa</label><input required value={code} onChange={e => setCode(e.target.value)} />
       </>}
-      {mode === 'login' && <><label>Apelido</label><input autoComplete="username" required minLength={2} maxLength={24} value={loginUsername} onChange={e => setLoginUsername(e.target.value)} /></>}
+      {mode === 'login' && <><label>Apelido</label><input autoComplete="username" required minLength={2} maxLength={24} value={loginUsername} onChange={e => setLoginUsername(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} /></>}
       {(mode === 'signup' || mode === 'forgot') && <><label>E-mail</label><input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></>}
       {mode !== 'forgot' && <><label>Senha</label><div className="pw">
         <input type={visible ? 'text' : 'password'} minLength={6} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required value={pass} onChange={e => setPass(e.target.value)} />
