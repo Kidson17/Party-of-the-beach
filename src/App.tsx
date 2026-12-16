@@ -266,7 +266,7 @@ export default function App() {
         if (pass !== confirm) throw new Error('As senhas não coincidem.');
         if (nick.trim().length < 2 || nick.trim().length > 24) throw new Error('O apelido precisa ter entre 2 e 24 caracteres.');
         if (!code.trim()) throw new Error('Informe o código exclusivo da festa.');
-        if (!/^[\\p{L}\\p{N}_. -]{2,24}$/u.test(nick.trim())) throw new Error('Use de 2 a 24 caracteres: letras, números, espaço, ponto, hífen ou sublinhado.');
+        if (!/^[\p{L}\p{N}_. -]{2,24}$/u.test(nick.trim())) throw new Error('Use de 2 a 24 caracteres: letras, números, espaço, ponto, hífen ou sublinhado.');
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password: pass,
