@@ -58,6 +58,7 @@ function translateError(message: string): string {
 
 export default function App() {
   const [user, setUser] = useState<any>(null);
+  const [globalAdmin, setGlobalAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [me, setMe] = useState<Player | null>(null);
@@ -107,6 +108,28 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (!supabase || !user) {
+      setGlobalAdmin(false);
+      return;
+    }
+
+    let active = true;
+    supabase.rpc('is_platform_admin').then(({ data, error }) => {
+      if (!active) return;
+      if (error) {
+        console.error('[Party of the Beach] Falha ao verificar administrador global:', error);
+        setGlobalAdmin(false);
+        return;
+      }
+      setGlobalAdmin(data === true);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   async function loadProfile() {
     if (!supabase || !user) return;
@@ -289,7 +312,7 @@ export default function App() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     if (error) msg(readableError(error));
-    else { setUser(null); setMe(null); setMode('login'); }
+    else { setUser(null); setMe(null); setGlobalAdmin(false); setMode('login'); }
   }
 
   if (!supabase) return <main className="auth"><h1>PARTY OF <b>THE BEACH</b></h1><p>{supabaseConfigError}</p></main>;
@@ -347,7 +370,7 @@ export default function App() {
   if (!me) return <main className="auth"><Waves/><p>Carregando seu perfil...</p>{toast && <aside role="alert">{toast}</aside>}</main>;
 
   return <main className="app">
-    <header><Waves/> PARTY <b>OF THE BEACH</b><span/>{me.is_admin && <button onClick={() => setAdmin(!admin)}><Shield/> Admin</button>}<button onClick={logout}><LogOut/></button></header>
+    <header><Waves/> PARTY <b>OF THE BEACH</b><span/>{globalAdmin && <small className="global-admin">ADMIN GLOBAL</small>}{me.is_admin && <button onClick={() => setAdmin(!admin)}><Shield/> Admin</button>}<button onClick={logout}><LogOut/></button></header>
     <section className="hero"><small>A NOITE É NOSSA</small><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>✦ BEACH PARTY • LIVE RANKING ✦</p></section>
     <h2><Trophy/> PÓDIO DA NOITE <i>AO VIVO</i></h2>
     <section className="podium">{[sorted[1], sorted[0], sorted[2]].map((player, index) => {
