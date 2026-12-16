@@ -1,48 +1,43 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import confetti from 'canvas-confetti';
-import { Waves, Trophy, Crown, Plus, Minus, LogOut, Shield, Eye, EyeOff } from 'lucide-react';
+import { Waves, Trophy, Crown, Plus, Minus, LogOut, Shield, Eye, EyeOff, Users, ArrowLeft, PartyPopper } from 'lucide-react';
 import { supabase, supabaseConfigError } from './lib/supabase';
 
-type Player = { id: string; username: string; cups_count: number; is_admin: boolean };
+type Player = {
+  id: string;
+  user_id: string;
+  party_id: string;
+  username: string;
+  cups_count: number;
+  is_admin: boolean;
+};
+type PartyMembership = Player & {
+  joined_at: string;
+  parties: { name: string } | null;
+};
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset';
 
 function readableError(error: unknown): string {
   if (typeof error === 'string') {
     const value = error.trim();
-    return value && value !== '{}' ? value : 'O Supabase retornou um erro sem descrição. Verifique a configuração de autenticação e os logs do projeto.';
+    return value && value !== '{}' ? value : 'O Supabase retornou um erro sem descrição. Verifique os logs do projeto.';
   }
-
   if (error instanceof Error) {
     const message = error.message?.trim();
     if (message && message !== '{}' && message !== '[object Object]') return translateError(message);
   }
-
   if (error && typeof error === 'object') {
     const e = error as Record<string, unknown>;
-    const candidates = [e.message, e.msg, e.error_description, e.details, e.hint];
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string') {
-        const value = candidate.trim();
-        if (value && value !== '{}' && value !== '[object Object]') return translateError(value);
+    for (const candidate of [e.message, e.msg, e.error_description, e.details, e.hint]) {
+      if (typeof candidate === 'string' && candidate.trim() && candidate !== '{}' && candidate !== '[object Object]') {
+        return translateError(candidate.trim());
       }
     }
-
     const status = typeof e.status === 'number' ? e.status : undefined;
     const code = typeof e.code === 'string' ? e.code : undefined;
-    const name = typeof e.name === 'string' ? e.name : undefined;
-    const context = e.context && typeof e.context === 'object'
-      ? e.context as Record<string, unknown>
-      : undefined;
-    const contextStatus = typeof context?.status === 'number' ? context.status : undefined;
-    const diagnostic = [
-      status || contextStatus ? 'HTTP ' + (status ?? contextStatus) : '',
-      code ? 'código ' + code : '',
-      name && name !== 'Error' ? name : '',
-    ].filter(Boolean).join(' • ');
-    if (diagnostic) return 'Falha na comunicação com o Supabase (' + diagnostic + '). Confira os logs de Authentication no painel Supabase.';
+    if (status || code) return 'Falha na comunicação com o Supabase (' + [status ? 'HTTP ' + status : '', code ? 'código ' + code : ''].filter(Boolean).join(' • ') + ').';
   }
-
-  return 'O Supabase retornou uma resposta vazia ou inesperada. Abra os logs de Authentication no painel Supabase para identificar a causa.';
+  return 'O Supabase retornou uma resposta inesperada. Confira os logs do projeto.';
 }
 
 function translateError(message: string): string {
@@ -51,7 +46,8 @@ function translateError(message: string): string {
     'Email not confirmed': 'Confirme seu e-mail antes de entrar.',
     'User already registered': 'Este e-mail já possui cadastro. Faça login.',
     'Password should be at least 6 characters': 'A senha precisa ter pelo menos 6 caracteres.',
-    'Failed to fetch': 'Não foi possível conectar ao Supabase. Verifique sua internet e tente novamente.',
+    'Failed to fetch': 'Não foi possível conectar ao Supabase. Verifique sua internet.',
+    'As senhas não coincidem.': 'As senhas não coincidem.',
   };
   return known[message] ?? message;
 }
@@ -61,7 +57,8 @@ export default function App() {
   const [globalAdmin, setGlobalAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
-  const [me, setMe] = useState<Player | null>(null);
+  const [memberships, setMemberships] = useState<PartyMembership[]>([]);
+  const [selectedPartyId, setSelectedPartyId] = useState('');
   const [players, setPlayers] = useState<Player[]>([]);
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
@@ -76,7 +73,10 @@ export default function App() {
   const [amount, setAmount] = useState('0');
   const [admin, setAdmin] = useState(false);
   const [reset, setReset] = useState(false);
+  const [joiningParty, setJoiningParty] = useState(false);
 
+  const me = memberships.find(item => item.party_id === selectedPartyId) ?? null;
+  const activePartyName = me?.parties?.name ?? 'Minha festa';
   const sorted = useMemo(
     () => [...players].sort((a, b) => b.cups_count - a.cups_count || a.username.localeCompare(b.username)),
     [players],
@@ -85,6 +85,39 @@ export default function App() {
   function msg(message: string) {
     setToast(message);
     window.setTimeout(() => setToast(''), 5000);
+  }
+
+  async function refreshMemberships(preferredMemberId?: string) {
+    if (!supabase || !user) return [];
+    const { data, error } = await supabase
+      .from('party_members')
+      .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name)')
+      .order('joined_at', { ascending: false });
+    if (error) throw error;
+    const rows = (data ?? []) as unknown as PartyMembership[];
+    setMemberships(rows);
+    if (preferredMemberId) {
+      const preferred = rows.find(item => item.id === preferredMemberId);
+      if (preferred) setSelectedPartyId(preferred.party_id);
+    } else if (selectedPartyId && rows.some(item => item.party_id === selectedPartyId)) {
+      // Mantém a festa que já estava selecionada.
+    } else if (rows.length === 1) {
+      setSelectedPartyId(rows[0].party_id);
+    } else {
+      setSelectedPartyId('');
+    }
+    return rows;
+  }
+
+  async function loadRoster(partyId: string) {
+    if (!supabase || !partyId) return;
+    const { data, error } = await supabase
+      .from('party_members')
+      .select('id,user_id,party_id,username,cups_count,is_admin')
+      .eq('party_id', partyId)
+      .order('cups_count', { ascending: false });
+    if (error) throw error;
+    setPlayers((data ?? []) as Player[]);
   }
 
   useEffect(() => {
@@ -112,88 +145,91 @@ export default function App() {
   useEffect(() => {
     if (!supabase || !user) {
       setGlobalAdmin(false);
+      setMemberships([]);
+      setPlayers([]);
+      setSelectedPartyId('');
+      setProfileLoading(false);
       return;
     }
-
     let active = true;
-    supabase.rpc('is_platform_admin').then(({ data, error }) => {
+    setProfileLoading(true);
+    setSelectedPartyId('');
+    Promise.all([
+      supabase.rpc('is_platform_admin'),
+      supabase.from('party_members')
+        .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name)')
+        .order('joined_at', { ascending: false }),
+    ]).then(([adminResult, membershipResult]) => {
       if (!active) return;
-      if (error) {
-        console.error('[Party of the Beach] Falha ao verificar administrador global:', error);
+      if (adminResult.error) {
+        console.error('[Party of the Beach] Falha ao verificar administrador global:', adminResult.error);
         setGlobalAdmin(false);
-        return;
+      } else {
+        setGlobalAdmin(adminResult.data === true);
       }
-      setGlobalAdmin(data === true);
+      if (membershipResult.error) {
+        msg(readableError(membershipResult.error));
+        setMemberships([]);
+      } else {
+        const rows = (membershipResult.data ?? []) as unknown as PartyMembership[];
+        setMemberships(rows);
+        if (rows.length === 1) setSelectedPartyId(rows[0].party_id);
+      }
+      setProfileLoading(false);
+    }).catch(error => {
+      if (!active) return;
+      msg(readableError(error));
+      setProfileLoading(false);
     });
-
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [user]);
 
-  async function loadProfile() {
-    if (!supabase || !user) return;
-    setProfileLoading(true);
-    try {
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles').select('id,username,cups_count,is_admin').eq('id', user.id).maybeSingle();
-      if (profileError) throw profileError;
-      if (!profile) {
-        setMe(null);
-        setPlayers([]);
-        return;
-      }
-      setMe(profile as Player);
-      const { data, error } = await supabase
-        .from('profiles').select('id,username,cups_count,is_admin').order('cups_count', { ascending: false });
-      if (error) throw error;
-      setPlayers((data ?? []) as Player[]);
-    } catch (error) {
-      msg(readableError(error));
-    } finally {
-      setProfileLoading(false);
-    }
-  }
-
   useEffect(() => {
-    const client = supabase;
-    if (!client || !user) {
-      setMe(null);
+    if (!supabase || !selectedPartyId) {
       setPlayers([]);
+      setTarget(null);
+      setAdmin(false);
       return;
     }
     let active = true;
-    const load = async () => {
-      if (!active) return;
-      await loadProfile();
+    const refresh = async () => {
+      try {
+        await loadRoster(selectedPartyId);
+      } catch (error) {
+        if (active) msg(readableError(error));
+      }
     };
-    void load();
-    const channel = client.channel('party-ranking')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => { void load(); })
-      .subscribe((status) => {
+    void refresh();
+    const channel = supabase.channel('party-ranking-' + selectedPartyId)
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'party_members',
+        filter: 'party_id=eq.' + selectedPartyId,
+      }, () => { void refresh(); })
+      .subscribe(status => {
         if (status === 'CHANNEL_ERROR') msg('Não foi possível ativar a atualização ao vivo. Atualize a página.');
       });
     return () => {
       active = false;
-      void client.removeChannel(channel);
+      void supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [selectedPartyId]);
 
   async function completePartyJoin(event: FormEvent) {
     event.preventDefault();
     if (!supabase) return;
     if (!user) return msg('Sua sessão expirou. Entre novamente.');
-    if (nick.trim().length < 2) return msg('O apelido precisa ter pelo menos 2 caracteres.');
+    if (nick.trim().length < 2 || nick.trim().length > 24) return msg('O apelido precisa ter entre 2 e 24 caracteres.');
     if (!code.trim()) return msg('Informe o código exclusivo da festa.');
     setBusy(true);
     try {
-      const { error } = await supabase.rpc('join_party', {
-        p_code: code.trim(),
-        p_username: nick.trim(),
+      const { data, error } = await supabase.rpc('join_party', {
+        p_code: code.trim(), p_username: nick.trim(),
       });
       if (error) throw error;
-      await loadProfile();
-      msg('Você entrou na festa! Boa diversão. 🏖️');
+      await refreshMemberships(data as string);
+      setCode('');
+      setJoiningParty(false);
+      msg('Você entrou na festa! 🏖️');
     } catch (error) {
       msg(readableError(error));
     } finally {
@@ -207,9 +243,8 @@ export default function App() {
     setBusy(true);
     try {
       if (mode === 'signup') {
-        console.info('[Party of the Beach] Iniciando cadastro no Supabase Auth.');
         if (pass !== confirm) throw new Error('As senhas não coincidem.');
-        if (nick.trim().length < 2) throw new Error('O apelido precisa ter pelo menos 2 caracteres.');
+        if (nick.trim().length < 2 || nick.trim().length > 24) throw new Error('O apelido precisa ter entre 2 e 24 caracteres.');
         if (!code.trim()) throw new Error('Informe o código exclusivo da festa.');
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
@@ -219,28 +254,21 @@ export default function App() {
             emailRedirectTo: new URL(import.meta.env.BASE_URL, window.location.origin).toString(),
           },
         });
-        if (error) {
-          console.error('[Party of the Beach] Erro no signUp:', error);
-          throw error;
-        }
-        if (!data.user) throw new Error('O Supabase não retornou um usuário após o cadastro. Confira os logs de Authentication.');
+        if (error) throw error;
+        if (!data.user) throw new Error('O Supabase não retornou um usuário após o cadastro.');
         if (data.session) {
-          const { error: joinError } = await supabase.rpc('join_party', {
+          const { data: memberId, error: joinError } = await supabase.rpc('join_party', {
             p_code: code.trim(), p_username: nick.trim(),
           });
-          if (joinError) {
-            console.error('[Party of the Beach] Conta criada, mas join_party falhou:', joinError);
-            msg('Conta criada, mas não foi possível vinculá-la à festa: ' + readableError(joinError));
-            return;
-          }
+          if (joinError) throw joinError;
           setUser(data.session.user);
-          await loadProfile();
-          msg('Conta criada! Bem-vindo à festa. 🏖️');
+          await refreshMemberships(memberId as string);
+          msg('Conta criada e vinculada à festa! 🏖️');
         } else {
           setMode('login');
           setPass('');
           setConfirm('');
-          msg('Cadastro criado! Confirme o e-mail pelo link enviado. Depois, faça login para concluir sua entrada na festa.');
+          msg('Cadastro criado! Confirme seu e-mail. Depois, entre e informe o código da festa para concluir sua participação.');
         }
       } else if (mode === 'forgot') {
         const redirectTo = new URL(import.meta.env.BASE_URL, window.location.origin).toString();
@@ -272,12 +300,15 @@ export default function App() {
   }
 
   async function cup(delta: number) {
-    if (!supabase) return;
+    if (!supabase || !me) return;
     setBusy(true);
     try {
-      const { error } = await supabase.rpc('change_cups', { p_delta: delta });
+      const { error } = await supabase.rpc('change_cups', {
+        p_party_id: me.party_id, p_delta: delta,
+      });
       if (error) throw error;
-      await loadProfile();
+      await refreshMemberships(me.id);
+      await loadRoster(me.party_id);
       if (delta > 0) {
         confetti({ particleCount: 60, spread: 70, origin: { y: 0.75 }, colors: ['#f5c75e', '#5de5dc', '#fff'] });
         navigator.vibrate?.(50);
@@ -291,15 +322,18 @@ export default function App() {
   }
 
   async function save() {
-    if (!supabase || !target) return;
+    if (!supabase || !target || !me) return;
     setBusy(true);
     try {
       const { error } = await supabase.rpc('admin_set_cups', {
-        p_target_user_id: target.id, p_new_count: Math.max(0, Number(amount) || 0),
+        p_party_id: me.party_id,
+        p_target_member_id: target.id,
+        p_new_count: Math.max(0, Number(amount) || 0),
       });
       if (error) throw error;
       setTarget(null);
-      await loadProfile();
+      await refreshMemberships(me.id);
+      await loadRoster(me.party_id);
       msg('Contagem corrigida.');
     } catch (error) {
       msg(readableError(error));
@@ -312,12 +346,17 @@ export default function App() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     if (error) msg(readableError(error));
-    else { setUser(null); setMe(null); setGlobalAdmin(false); setMode('login'); }
+    else {
+      setUser(null);
+      setMemberships([]);
+      setPlayers([]);
+      setSelectedPartyId('');
+      setGlobalAdmin(false);
+      setMode('login');
+    }
   }
 
   if (!supabase) return <main className="auth"><h1>PARTY OF <b>THE BEACH</b></h1><p>{supabaseConfigError}</p></main>;
-  const client = supabase;
-
   if (!authReady || (user && profileLoading)) {
     return <main className="auth"><Waves/><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>Conectando à festa...</p></main>;
   }
@@ -325,25 +364,10 @@ export default function App() {
   if (user && mode === 'reset') {
     return <main className="auth"><Waves/><small>SEGURANÇA DA CONTA</small><h1>NOVA<br/><b>SENHA</b></h1>
       <form onSubmit={auth}>
-        <label>Nova senha</label><div className="pw"><input type={visible ? 'text' : 'password'} minLength={6} required value={pass} onChange={e => setPass(e.target.value)} /><button type="button" onClick={() => setVisible(!visible)}>{visible ? <EyeOff/> : <Eye/>}</button></div>
+        <label>Nova senha</label><div className="pw"><input type={visible ? 'text' : 'password'} minLength={6} required value={pass} onChange={e => setPass(e.target.value)} /><button type="button" aria-label={visible ? 'Ocultar senha' : 'Mostrar senha'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff/> : <Eye/>}</button></div>
         <label>Confirme a nova senha</label><input type={visible ? 'text' : 'password'} required value={confirm} onChange={e => setConfirm(e.target.value)} />
         <button className="gold" disabled={busy}>{busy ? 'SALVANDO...' : 'ATUALIZAR SENHA'}</button>
       </form>{toast && <aside role="alert">{toast}</aside>}
-    </main>;
-  }
-
-  if (user && !me) {
-    return <main className="auth">
-      <Waves/><small>QUASE LÁ • ENTRE NA FESTA</small>
-      <h1>VINCULAR<br/><b>À FESTA</b></h1>
-      <p>Sua conta está autenticada, mas ainda não está vinculada a uma festa. Informe seu apelido e o código exclusivo para concluir o cadastro.</p>
-      <form onSubmit={completePartyJoin}>
-        <label>Apelido</label><input required minLength={2} value={nick} onChange={e => setNick(e.target.value)} />
-        <label>Código exclusivo da festa</label><input required value={code} onChange={e => setCode(e.target.value)} />
-        <button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR NA FESTA'}</button>
-      </form>
-      <nav><button onClick={logout}>Sair da conta</button></nav>
-      {toast && <aside role="alert">{toast}</aside>}
     </main>;
   }
 
@@ -352,7 +376,7 @@ export default function App() {
     <h1>PARTY OF<br/><b>THE BEACH</b></h1>
     <form onSubmit={auth}>
       {mode === 'signup' && <>
-        <label>Apelido</label><input required minLength={2} value={nick} onChange={e => setNick(e.target.value)} />
+        <label>Apelido</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)} />
         <label>Código exclusivo da festa</label><input required value={code} onChange={e => setCode(e.target.value)} />
       </>}
       <label>E-mail</label><input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} />
@@ -360,17 +384,51 @@ export default function App() {
         <input type={visible ? 'text' : 'password'} minLength={6} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required value={pass} onChange={e => setPass(e.target.value)} />
         <button type="button" aria-label={visible ? 'Ocultar senha' : 'Mostrar senha'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff/> : <Eye/>}</button>
       </div></>}
-      {['signup', 'reset'].includes(mode) && <><label>Confirme a senha</label><input type={visible ? 'text' : 'password'} autoComplete="new-password" required value={confirm} onChange={e => setConfirm(e.target.value)} /></>}
-      <button className="gold" disabled={busy}>{busy ? 'AGUARDE...' : mode === 'signup' ? 'CRIAR CONTA' : mode === 'forgot' ? 'ENVIAR RECUPERAÇÃO' : mode === 'reset' ? 'SALVAR SENHA' : 'ENTRAR NA FESTA'}</button>
+      {mode === 'signup' && <><label>Confirme a senha</label><input type={visible ? 'text' : 'password'} autoComplete="new-password" required value={confirm} onChange={e => setConfirm(e.target.value)} /></>}
+      <button className="gold" disabled={busy}>{busy ? 'AGUARDE...' : mode === 'signup' ? 'CRIAR CONTA' : mode === 'forgot' ? 'ENVIAR RECUPERAÇÃO' : 'ENTRAR NA FESTA'}</button>
     </form>
     <nav>{mode === 'login' ? <><button onClick={() => setMode('signup')}>Criar conta</button><button onClick={() => setMode('forgot')}>Esqueci a senha</button></> : <button onClick={() => setMode('login')}>Voltar ao login</button>}</nav>
     {toast && <aside role="alert">{toast}</aside>}
   </main>;
 
-  if (!me) return <main className="auth"><Waves/><p>Carregando seu perfil...</p>{toast && <aside role="alert">{toast}</aside>}</main>;
+  if (memberships.length === 0) return <main className="auth">
+    <Waves/><small>QUASE LÁ • SUA PRIMEIRA FESTA</small>
+    <h1>ENTRAR NA<br/><b>FESTA</b></h1>
+    <p>Sua conta está pronta. Informe o apelido e o código exclusivo da festa para criar sua participação.</p>
+    <form onSubmit={completePartyJoin}>
+      <label>Apelido</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)} />
+      <label>Código exclusivo da festa</label><input required value={code} onChange={e => setCode(e.target.value)} />
+      <button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR NA FESTA'}</button>
+    </form>
+    <nav><button onClick={logout}>Sair da conta</button></nav>
+    {toast && <aside role="alert">{toast}</aside>}
+  </main>;
+
+  if (!selectedPartyId || !me) return <main className="auth party-picker">
+    <Waves/><small>SUAS FESTAS • PARTY OF THE BEACH</small>
+    <h1>ESCOLHA SUA<br/><b>FESTA</b></h1>
+    <p>Você participa de {memberships.length} festas. Selecione onde deseja entrar.</p>
+    <section className="party-cards">
+      {memberships.map(item => <button key={item.id} className="party-card" onClick={() => setSelectedPartyId(item.party_id)}>
+        <span><PartyPopper/></span><strong>{item.parties?.name ?? 'Festa'}</strong>
+        <small>{item.username} • 🥤 {item.cups_count} copos</small>
+        <b>ENTRAR <ArrowLeft/></b>
+      </button>)}
+    </section>
+    <button className="gold add-party" onClick={() => setJoiningParty(true)}><Plus/> ENTRAR EM OUTRA FESTA</button>
+    {globalAdmin && <small className="global-admin picker-admin">ADMIN GLOBAL</small>}
+    <nav><button onClick={logout}>Sair da conta</button></nav>
+    {joiningParty && <div className="overlay"><section><button className="close" onClick={() => setJoiningParty(false)}>✕</button><h3>ENTRAR EM OUTRA FESTA</h3><form onSubmit={completePartyJoin}><label>Apelido nesta festa</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)}/><label>Código exclusivo</label><input required value={code} onChange={e => setCode(e.target.value)}/><button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR'}</button></form></section></div>}
+    {toast && <aside role="alert">{toast}</aside>}
+  </main>;
 
   return <main className="app">
-    <header><Waves/> PARTY <b>OF THE BEACH</b><span/>{globalAdmin && <small className="global-admin">ADMIN GLOBAL</small>}{me.is_admin && <button onClick={() => setAdmin(!admin)}><Shield/> Admin</button>}<button onClick={logout}><LogOut/></button></header>
+    <header><Waves/> PARTY <b>OF THE BEACH</b><span/>{globalAdmin && <small className="global-admin">ADMIN GLOBAL</small>}
+      {memberships.length > 1 && <select aria-label="Selecionar festa" value={selectedPartyId} onChange={e => setSelectedPartyId(e.target.value)}>{memberships.map(item => <option key={item.id} value={item.party_id}>{item.parties?.name ?? 'Festa'}</option>)}</select>}
+      {me.is_admin && <button aria-label="Painel do administrador" onClick={() => setAdmin(!admin)}><Shield/> Admin</button>}
+      <button aria-label="Sair" onClick={logout}><LogOut/></button>
+    </header>
+    <div className="party-toolbar"><span><PartyPopper/> {activePartyName}</span><button onClick={() => setJoiningParty(true)}><Plus/> OUTRA FESTA</button></div>
     <section className="hero"><small>A NOITE É NOSSA</small><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>✦ BEACH PARTY • LIVE RANKING ✦</p></section>
     <h2><Trophy/> PÓDIO DA NOITE <i>AO VIVO</i></h2>
     <section className="podium">{[sorted[1], sorted[0], sorted[2]].map((player, index) => {
@@ -382,8 +440,9 @@ export default function App() {
     {admin && me.is_admin && <section className="admin"><h3>PAINEL ADMINISTRADOR</h3><p>Selecione um jogador no pódio ou ranking para corrigir a contagem.</p><button onClick={() => setReset(true)}>Resetar ranking</button></section>}
     <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
     {toast && <aside role="alert">{toast}</aside>}
-    {target && <div className="overlay"><section><button onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
-    {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party'); if (error) throw error; await loadProfile(); msg('Ranking zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
+    {target && <div className="overlay"><section><button className="close" onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
+    {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await supabase.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
+    {joiningParty && <div className="overlay"><section><button className="close" onClick={() => setJoiningParty(false)}>✕</button><h3>ENTRAR EM OUTRA FESTA</h3><form onSubmit={completePartyJoin}><label>Apelido nesta festa</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)}/><label>Código exclusivo</label><input required value={code} onChange={e => setCode(e.target.value)}/><button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR'}</button></form></section></div>}
     <footer>🌴 FEITO PARA UMA NOITE INESQUECÍVEL</footer>
   </main>;
 }
