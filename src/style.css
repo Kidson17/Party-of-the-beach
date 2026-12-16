@@ -79,3 +79,6 @@ header select{max-width:105px;min-width:72px;background:#102d35;color:#f8df9c;bo
  .global-dashboard-header{align-items:flex-start}
  .global-dashboard-header>button{padding:8px;font-size:9px}
 }
+
+.global-dashboard-nav{display:flex;gap:7px}
+.party-status-notice{margin:12px 0;padding:11px 13px;border:1px solid #e2b65d77;border-radius:10px;background:#7c572522;color:#ffdb91;font-size:11px;line-height:1.5}
