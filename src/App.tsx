@@ -88,7 +88,7 @@ export default function App() {
   }
 
   async function refreshMemberships(preferredMemberId?: string) {
-    if (!supabase || !user) return [];
+    if (!supabase) return [];
     const { data, error } = await supabase
       .from('party_members')
       .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name)')
