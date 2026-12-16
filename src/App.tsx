@@ -185,7 +185,8 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
-    if (!supabase || !selectedPartyId) {
+    const client = supabase;
+    if (!client || !selectedPartyId) {
       setPlayers([]);
       setTarget(null);
       setAdmin(false);
@@ -200,7 +201,7 @@ export default function App() {
       }
     };
     void refresh();
-    const channel = supabase.channel('party-ranking-' + selectedPartyId)
+    const channel = client.channel('party-ranking-' + selectedPartyId)
       .on('postgres_changes', {
         event: '*', schema: 'public', table: 'party_members',
         filter: 'party_id=eq.' + selectedPartyId,
@@ -210,7 +211,7 @@ export default function App() {
       });
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
+      void client.removeChannel(channel);
     };
   }, [selectedPartyId]);
 
@@ -357,6 +358,7 @@ export default function App() {
   }
 
   if (!supabase) return <main className="auth"><h1>PARTY OF <b>THE BEACH</b></h1><p>{supabaseConfigError}</p></main>;
+  const client = supabase;
   if (!authReady || (user && profileLoading)) {
     return <main className="auth"><Waves/><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>Conectando à festa...</p></main>;
   }
@@ -441,7 +443,7 @@ export default function App() {
     <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
     {toast && <aside role="alert">{toast}</aside>}
     {target && <div className="overlay"><section><button className="close" onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
-    {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await supabase.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
+    {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
     {joiningParty && <div className="overlay"><section><button className="close" onClick={() => setJoiningParty(false)}>✕</button><h3>ENTRAR EM OUTRA FESTA</h3><form onSubmit={completePartyJoin}><label>Apelido nesta festa</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)}/><label>Código exclusivo</label><input required value={code} onChange={e => setCode(e.target.value)}/><button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR'}</button></form></section></div>}
     <footer>🌴 FEITO PARA UMA NOITE INESQUECÍVEL</footer>
   </main>;
