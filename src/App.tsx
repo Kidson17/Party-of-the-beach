@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import confetti from 'canvas-confetti';
-import { Waves, Trophy, Crown, Plus, Minus, LogOut, Shield, Eye, EyeOff, Users, ArrowLeft, PartyPopper } from 'lucide-react';
+import { Waves, Trophy, Crown, Plus, Minus, LogOut, Shield, Eye, EyeOff, Users, ArrowLeft, PartyPopper, Search, RefreshCw, Lock, Unlock, Ban, Activity, LayoutDashboard } from 'lucide-react';
 import { supabase, supabaseConfigError } from './lib/supabase';
 
 type Player = {
@@ -16,6 +16,13 @@ type PartyMembership = Player & {
   parties: { name: string } | null;
 };
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset';
+type AdminOverview = {
+  stats: { parties: number; users: number; memberships: number; cups: number; logs: number };
+  parties: Array<{ id: string; name: string; status: 'active' | 'blocked' | 'ended'; created_at: string; member_count: number; cups_total: number }>;
+  users: Array<{ user_id: string; username: string; created_at: string; party_count: number; cups_total: number }>;
+  recent_activity: Array<{ id: string; party_name: string; username: string; action: string; delta: number; previous_count: number; new_count: number; created_at: string }>;
+  admin_actions: Array<{ id: string; party_name: string; action: string; old_status: string; new_status: string; created_at: string }>;
+};
 
 function readableError(error: unknown): string {
   if (typeof error === 'string') {
@@ -62,6 +69,8 @@ export default function App() {
   const [players, setPlayers] = useState<Player[]>([]);
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [accountUsername, setAccountUsername] = useState('');
   const [pass, setPass] = useState('');
   const [confirm, setConfirm] = useState('');
   const [nick, setNick] = useState('');
@@ -74,6 +83,10 @@ export default function App() {
   const [admin, setAdmin] = useState(false);
   const [reset, setReset] = useState(false);
   const [joiningParty, setJoiningParty] = useState(false);
+  const [globalAdminPanel, setGlobalAdminPanel] = useState(false);
+  const [globalOverview, setGlobalOverview] = useState<AdminOverview | null>(null);
+  const [globalLoading, setGlobalLoading] = useState(false);
+  const [globalQuery, setGlobalQuery] = useState('');
 
   const me = memberships.find(item => item.party_id === selectedPartyId) ?? null;
   const activePartyName = me?.parties?.name ?? 'Minha festa';
@@ -156,16 +169,22 @@ export default function App() {
     setSelectedPartyId('');
     Promise.all([
       supabase.rpc('is_platform_admin'),
+      supabase.rpc('my_account_username'),
       supabase.from('party_members')
         .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name)')
         .order('joined_at', { ascending: false }),
-    ]).then(([adminResult, membershipResult]) => {
+    ]).then(([adminResult, usernameResult, membershipResult]) => {
       if (!active) return;
       if (adminResult.error) {
         console.error('[Party of the Beach] Falha ao verificar administrador global:', adminResult.error);
         setGlobalAdmin(false);
       } else {
         setGlobalAdmin(adminResult.data === true);
+      }
+      if (usernameResult.error) {
+        console.error('[Party of the Beach] Falha ao carregar apelido da conta:', usernameResult.error);
+      } else {
+        setAccountUsername((usernameResult.data as string) ?? '');
       }
       if (membershipResult.error) {
         msg(readableError(membershipResult.error));
@@ -219,12 +238,12 @@ export default function App() {
     event.preventDefault();
     if (!supabase) return;
     if (!user) return msg('Sua sessão expirou. Entre novamente.');
-    if (nick.trim().length < 2 || nick.trim().length > 24) return msg('O apelido precisa ter entre 2 e 24 caracteres.');
+    if (!accountUsername) return msg('Não foi possível carregar seu apelido de conta. Entre novamente.');
     if (!code.trim()) return msg('Informe o código exclusivo da festa.');
     setBusy(true);
     try {
       const { data, error } = await supabase.rpc('join_party', {
-        p_code: code.trim(), p_username: nick.trim(),
+        p_code: code.trim(), p_username: accountUsername,
       });
       if (error) throw error;
       await refreshMemberships(data as string);
@@ -247,6 +266,7 @@ export default function App() {
         if (pass !== confirm) throw new Error('As senhas não coincidem.');
         if (nick.trim().length < 2 || nick.trim().length > 24) throw new Error('O apelido precisa ter entre 2 e 24 caracteres.');
         if (!code.trim()) throw new Error('Informe o código exclusivo da festa.');
+        if (!/^[\\p{L}\\p{N}_. -]{2,24}$/u.test(nick.trim())) throw new Error('Use de 2 a 24 caracteres: letras, números, espaço, ponto, hífen ou sublinhado.');
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password: pass,
@@ -286,13 +306,69 @@ export default function App() {
         setConfirm('');
         msg('Senha atualizada. Entre com sua nova senha.');
       } else {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: email.trim(), password: pass,
+        const { data: loginData, error: loginError } = await supabase.functions.invoke('username-login', {
+          body: { username: loginUsername.trim(), password: pass },
         });
-        if (error) throw error;
-        setUser(data.user);
-        msg('Login realizado.');
+        if (loginError) throw new Error(loginData?.error ?? readableError(loginError));
+        if (!loginData?.access_token || !loginData?.refresh_token) {
+          throw new Error(loginData?.error ?? 'Não foi possível concluir o login.');
+        }
+        const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+          access_token: loginData.access_token,
+          refresh_token: loginData.refresh_token,
+        });
+        if (sessionError) throw sessionError;
+        setUser(sessionData.user);
+        msg('Login realizado. Bem-vindo de volta!');
       }
+    } catch (error) {
+      msg(readableError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openGlobalAdmin() {
+    if (!globalAdmin || !supabase) return;
+    setGlobalAdminPanel(true);
+    setGlobalLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('platform_admin_overview');
+      if (error) throw error;
+      setGlobalOverview(data as AdminOverview);
+    } catch (error) {
+      msg(readableError(error));
+    } finally {
+      setGlobalLoading(false);
+    }
+  }
+
+  async function refreshGlobalAdmin() {
+    if (!supabase || !globalAdmin) return;
+    setGlobalLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('platform_admin_overview');
+      if (error) throw error;
+      setGlobalOverview(data as AdminOverview);
+    } catch (error) {
+      msg(readableError(error));
+    } finally {
+      setGlobalLoading(false);
+    }
+  }
+
+  async function changePartyStatus(partyId: string, status: 'active' | 'blocked' | 'ended') {
+    if (!supabase || !globalAdmin) return;
+    const label = status === 'ended' ? 'encerrar' : status === 'blocked' ? 'bloquear' : 'reativar';
+    if (!window.confirm('Deseja realmente ' + label + ' esta festa? O histórico será preservado.')) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc('platform_admin_set_party_status', {
+        p_party_id: partyId, p_status: status,
+      });
+      if (error) throw error;
+      await refreshGlobalAdmin();
+      msg('Status da festa atualizado. Histórico preservado.');
     } catch (error) {
       msg(readableError(error));
     } finally {
@@ -363,6 +439,73 @@ export default function App() {
     return <main className="auth"><Waves/><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>Conectando à festa...</p></main>;
   }
 
+  if (user && globalAdminPanel && globalAdmin) {
+    const filteredUsers = (globalOverview?.users ?? []).filter(item =>
+      item.username.toLocaleLowerCase('pt-BR').includes(globalQuery.toLocaleLowerCase('pt-BR'))
+    );
+    const filteredParties = (globalOverview?.parties ?? []).filter(item =>
+      item.name.toLocaleLowerCase('pt-BR').includes(globalQuery.toLocaleLowerCase('pt-BR'))
+    );
+    return <main className="global-dashboard">
+      <header className="global-dashboard-header">
+        <div><small>PARTY OF THE BEACH</small><h1><LayoutDashboard/> CENTRAL GLOBAL</h1><span>Administrador único da plataforma</span></div>
+        <button onClick={() => setGlobalAdminPanel(false)}><ArrowLeft/> VOLTAR</button>
+      </header>
+      <section className="global-admin-toolbar">
+        <div><b>Visão geral</b><small>Dados consolidados de toda a plataforma</small></div>
+        <button disabled={globalLoading} onClick={refreshGlobalAdmin}><RefreshCw/> Atualizar</button>
+      </section>
+      {globalLoading && !globalOverview ? <p>Carregando dados administrativos...</p> : globalOverview && <>
+        <section className="global-stats">
+          <article><small>FESTAS</small><strong>{globalOverview.stats.parties}</strong></article>
+          <article><small>USUÁRIOS</small><strong>{globalOverview.stats.users}</strong></article>
+          <article><small>PARTICIPAÇÕES</small><strong>{globalOverview.stats.memberships}</strong></article>
+          <article><small>COPOS ATUAIS</small><strong>{globalOverview.stats.cups}</strong></article>
+          <article><small>REGISTROS</small><strong>{globalOverview.stats.logs}</strong></article>
+        </section>
+        <label className="global-search"><Search/><input value={globalQuery} onChange={e => setGlobalQuery(e.target.value)} placeholder="Pesquisar festas ou usuários..." /></label>
+        <section className="global-panel">
+          <h2><PartyPopper/> GESTÃO DE FESTAS <small>{filteredParties.length} resultados</small></h2>
+          {filteredParties.map(party => <article className="global-party-row" key={party.id}>
+            <div className="global-party-main"><b>{party.name}</b><small>{party.member_count} participantes · {party.cups_total} copos · criada em {new Date(party.created_at).toLocaleDateString('pt-BR')}</small></div>
+            <span className={'status-pill ' + party.status}>{party.status === 'active' ? 'ATIVA' : party.status === 'blocked' ? 'BLOQUEADA' : 'ENCERRADA'}</span>
+            <div className="global-actions">
+              {party.status === 'active' && <><button disabled={busy} onClick={() => changePartyStatus(party.id,'blocked')}><Lock/> Bloquear</button><button disabled={busy} onClick={() => changePartyStatus(party.id,'ended')}><Ban/> Encerrar</button></>}
+              {party.status === 'blocked' && <><button disabled={busy} onClick={() => changePartyStatus(party.id,'active')}><Unlock/> Reativar</button><button disabled={busy} onClick={() => changePartyStatus(party.id,'ended')}><Ban/> Encerrar</button></>}
+              {party.status === 'ended' && <small>Somente consulta</small>}
+            </div>
+          </article>)}
+          {filteredParties.length === 0 && <p>Nenhuma festa encontrada.</p>}
+        </section>
+        <section className="global-panel">
+          <h2><Users/> USUÁRIOS <small>{filteredUsers.length} resultados</small></h2>
+          <div className="global-table-head"><span>APELIDO</span><span>FESTAS</span><span>COPOS</span></div>
+          {filteredUsers.map(item => <article className="global-user-row" key={item.user_id}>
+            <b>{item.username}</b><span>{item.party_count}</span><strong>{item.cups_total}</strong>
+          </article>)}
+          {filteredUsers.length === 0 && <p>Nenhum usuário encontrado.</p>}
+        </section>
+        <section className="global-panel">
+          <h2><Activity/> ATIVIDADE RECENTE <small>Últimos 30 registros</small></h2>
+          {globalOverview.recent_activity.map(item => <article className="global-activity-row" key={item.id}>
+            <div><b>{item.username}</b><small>{item.party_name} · {item.action}</small></div>
+            <strong>{item.new_count} copos</strong><time>{new Date(item.created_at).toLocaleString('pt-BR')}</time>
+          </article>)}
+          {globalOverview.recent_activity.length === 0 && <p>Sem movimentações registradas.</p>}
+        </section>
+        <section className="global-panel">
+          <h2><Shield/> AUDITORIA ADMINISTRATIVA</h2>
+          {globalOverview.admin_actions.map(item => <article className="global-activity-row" key={item.id}>
+            <div><b>{item.party_name}</b><small>{item.action}: {item.old_status} → {item.new_status}</small></div>
+            <time>{new Date(item.created_at).toLocaleString('pt-BR')}</time>
+          </article>)}
+          {globalOverview.admin_actions.length === 0 && <p>Nenhuma ação administrativa registrada ainda.</p>}
+        </section>
+      </>}
+      {toast && <aside role="alert">{toast}</aside>}
+    </main>;
+  }
+
   if (user && mode === 'reset') {
     return <main className="auth"><Waves/><small>SEGURANÇA DA CONTA</small><h1>NOVA<br/><b>SENHA</b></h1>
       <form onSubmit={auth}>
@@ -378,10 +521,11 @@ export default function App() {
     <h1>PARTY OF<br/><b>THE BEACH</b></h1>
     <form onSubmit={auth}>
       {mode === 'signup' && <>
-        <label>Apelido</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)} />
+        <label>Apelido único da conta</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)} />
         <label>Código exclusivo da festa</label><input required value={code} onChange={e => setCode(e.target.value)} />
       </>}
-      <label>E-mail</label><input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} />
+      {mode === 'login' && <><label>Apelido</label><input autoComplete="username" required minLength={2} maxLength={24} value={loginUsername} onChange={e => setLoginUsername(e.target.value)} /></>}
+      {(mode === 'signup' || mode === 'forgot') && <><label>E-mail</label><input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></>}
       {mode !== 'forgot' && <><label>Senha</label><div className="pw">
         <input type={visible ? 'text' : 'password'} minLength={6} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required value={pass} onChange={e => setPass(e.target.value)} />
         <button type="button" aria-label={visible ? 'Ocultar senha' : 'Mostrar senha'} onClick={() => setVisible(!visible)}>{visible ? <EyeOff/> : <Eye/>}</button>
@@ -396,9 +540,8 @@ export default function App() {
   if (memberships.length === 0) return <main className="auth">
     <Waves/><small>QUASE LÁ • SUA PRIMEIRA FESTA</small>
     <h1>ENTRAR NA<br/><b>FESTA</b></h1>
-    <p>Sua conta está pronta. Informe o apelido e o código exclusivo da festa para criar sua participação.</p>
+    <p>Sua conta está pronta. Você entrará como <b>{accountUsername || 'seu apelido'}</b>. Informe o código exclusivo da festa para criar sua participação.</p>
     <form onSubmit={completePartyJoin}>
-      <label>Apelido</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)} />
       <label>Código exclusivo da festa</label><input required value={code} onChange={e => setCode(e.target.value)} />
       <button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR NA FESTA'}</button>
     </form>
@@ -418,14 +561,14 @@ export default function App() {
       </button>)}
     </section>
     <button className="gold add-party" onClick={() => setJoiningParty(true)}><Plus/> ENTRAR EM OUTRA FESTA</button>
-    {globalAdmin && <small className="global-admin picker-admin">ADMIN GLOBAL</small>}
+    {globalAdmin && <button className="global-admin global-admin-button picker-admin" onClick={openGlobalAdmin}><LayoutDashboard/> ABRIR CENTRAL GLOBAL</button>}
     <nav><button onClick={logout}>Sair da conta</button></nav>
-    {joiningParty && <div className="overlay"><section><button className="close" onClick={() => setJoiningParty(false)}>✕</button><h3>ENTRAR EM OUTRA FESTA</h3><form onSubmit={completePartyJoin}><label>Apelido nesta festa</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)}/><label>Código exclusivo</label><input required value={code} onChange={e => setCode(e.target.value)}/><button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR'}</button></form></section></div>}
+    {joiningParty && <div className="overlay"><section><button className="close" onClick={() => setJoiningParty(false)}>✕</button><h3>ENTRAR EM OUTRA FESTA</h3><form onSubmit={completePartyJoin}><p>Você entrará como <b>{accountUsername}</b>.</p><label>Código exclusivo</label><input required value={code} onChange={e => setCode(e.target.value)}/><button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR'}</button></form></section></div>}
     {toast && <aside role="alert">{toast}</aside>}
   </main>;
 
   return <main className="app">
-    <header><Waves/> PARTY <b>OF THE BEACH</b><span/>{globalAdmin && <small className="global-admin">ADMIN GLOBAL</small>}
+    <header><Waves/> PARTY <b>OF THE BEACH</b><span/>{globalAdmin && <button className="global-admin global-admin-button" onClick={openGlobalAdmin}><LayoutDashboard/> ADMIN GLOBAL</button>}
       {memberships.length > 1 && <select aria-label="Selecionar festa" value={selectedPartyId} onChange={e => setSelectedPartyId(e.target.value)}>{memberships.map(item => <option key={item.id} value={item.party_id}>{item.parties?.name ?? 'Festa'}</option>)}</select>}
       {me.is_admin && <button aria-label="Painel do administrador" onClick={() => setAdmin(!admin)}><Shield/> Admin</button>}
       <button aria-label="Sair" onClick={logout}><LogOut/></button>
@@ -444,7 +587,7 @@ export default function App() {
     {toast && <aside role="alert">{toast}</aside>}
     {target && <div className="overlay"><section><button className="close" onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
     {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
-    {joiningParty && <div className="overlay"><section><button className="close" onClick={() => setJoiningParty(false)}>✕</button><h3>ENTRAR EM OUTRA FESTA</h3><form onSubmit={completePartyJoin}><label>Apelido nesta festa</label><input required minLength={2} maxLength={24} value={nick} onChange={e => setNick(e.target.value)}/><label>Código exclusivo</label><input required value={code} onChange={e => setCode(e.target.value)}/><button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR'}</button></form></section></div>}
+    {joiningParty && <div className="overlay"><section><button className="close" onClick={() => setJoiningParty(false)}>✕</button><h3>ENTRAR EM OUTRA FESTA</h3><form onSubmit={completePartyJoin}><p>Você entrará como <b>{accountUsername}</b>.</p><label>Código exclusivo</label><input required value={code} onChange={e => setCode(e.target.value)}/><button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR'}</button></form></section></div>}
     <footer>🌴 FEITO PARA UMA NOITE INESQUECÍVEL</footer>
   </main>;
 }
