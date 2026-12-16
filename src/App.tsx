@@ -13,7 +13,7 @@ type Player = {
 };
 type PartyMembership = Player & {
   joined_at: string;
-  parties: { name: string } | null;
+  parties: { name: string; status?: 'active' | 'blocked' | 'ended' } | null;
 };
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset';
 type AdminOverview = {
@@ -104,7 +104,7 @@ export default function App() {
     if (!supabase) return [];
     const { data, error } = await supabase
       .from('party_members')
-      .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name)')
+      .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name,status)')
       .order('joined_at', { ascending: false });
     if (error) throw error;
     const rows = (data ?? []) as unknown as PartyMembership[];
@@ -449,7 +449,7 @@ export default function App() {
     return <main className="global-dashboard">
       <header className="global-dashboard-header">
         <div><small>PARTY OF THE BEACH</small><h1><LayoutDashboard/> CENTRAL GLOBAL</h1><span>Administrador único da plataforma</span></div>
-        <button onClick={() => setGlobalAdminPanel(false)}><ArrowLeft/> VOLTAR</button>
+        <div className="global-dashboard-nav"><button onClick={() => { setGlobalAdminPanel(false); void refreshMemberships(); }}><ArrowLeft/> VOLTAR</button><button onClick={logout}><LogOut/> SAIR</button></div>
       </header>
       <section className="global-admin-toolbar">
         <div><b>Visão geral</b><small>Dados consolidados de toda a plataforma</small></div>
@@ -574,6 +574,7 @@ export default function App() {
       <button aria-label="Sair" onClick={logout}><LogOut/></button>
     </header>
     <div className="party-toolbar"><span><PartyPopper/> {activePartyName}</span><button onClick={() => setJoiningParty(true)}><Plus/> OUTRA FESTA</button></div>
+    {me.parties?.status && me.parties.status !== 'active' && <div className="party-status-notice">{me.parties.status === 'blocked' ? 'Esta festa está temporariamente bloqueada. A contagem de copos está pausada.' : 'Esta festa foi encerrada. O histórico está disponível apenas para consulta.'}</div>}
     <section className="hero"><small>A NOITE É NOSSA</small><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>✦ BEACH PARTY • LIVE RANKING ✦</p></section>
     <h2><Trophy/> PÓDIO DA NOITE <i>AO VIVO</i></h2>
     <section className="podium">{[sorted[1], sorted[0], sorted[2]].map((player, index) => {
@@ -583,7 +584,7 @@ export default function App() {
     <h2>RANKING GERAL <i>{players.length} JOGADORES</i></h2>
     <section className="list">{sorted.slice(3).map((player, index) => <button key={player.id} onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><b>{index + 4}º</b>{player.username}<strong>🥤 {player.cups_count}</strong></button>)}</section>
     {admin && me.is_admin && <section className="admin"><h3>PAINEL ADMINISTRADOR</h3><p>Selecione um jogador no pódio ou ranking para corrigir a contagem.</p><button onClick={() => setReset(true)}>Resetar ranking</button></section>}
-    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
+    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0 || me.parties?.status !== 'active'} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy || me.parties?.status !== 'active'} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
     {toast && <aside role="alert">{toast}</aside>}
     {target && <div className="overlay"><section><button className="close" onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
     {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
