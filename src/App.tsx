@@ -454,6 +454,9 @@ export default function App() {
       setPlayers([]);
       setSelectedPartyId('');
       setGlobalAdmin(false);
+      setGlobalAdminPanel(false);
+      setGlobalOverview(null);
+      setAdminPartyDetail(null);
       setMode('login');
     }
   }
@@ -586,6 +589,7 @@ export default function App() {
       <label>Código exclusivo da festa</label><input required value={code} onChange={e => setCode(e.target.value)} />
       <button className="gold" disabled={busy}>{busy ? 'CONECTANDO...' : 'ENTRAR NA FESTA'}</button>
     </form>
+    {globalAdmin && <button className="global-admin global-admin-button picker-admin" onClick={openGlobalAdmin}><LayoutDashboard/> ABRIR CENTRAL GLOBAL</button>}
     <nav><button onClick={logout}>Sair da conta</button></nav>
     {toast && <aside role="alert">{toast}</aside>}
   </main>;
