@@ -19,9 +19,14 @@ type AuthMode = 'login' | 'signup' | 'forgot' | 'reset';
 type AdminOverview = {
   stats: { parties: number; users: number; memberships: number; cups: number; logs: number };
   parties: Array<{ id: string; name: string; status: 'active' | 'blocked' | 'ended'; created_at: string; member_count: number; cups_total: number }>;
-  users: Array<{ user_id: string; username: string; created_at: string; party_count: number; cups_total: number }>;
+  users: Array<{ user_id: string; username: string; created_at: string; party_count: number; cups_total: number; party_names: string[] }>;
   recent_activity: Array<{ id: string; party_name: string; username: string; action: string; delta: number; previous_count: number; new_count: number; created_at: string }>;
   admin_actions: Array<{ id: string; party_name: string; action: string; old_status: string; new_status: string; created_at: string }>;
+};
+type AdminPartyDetail = {
+  id: string; name: string; status: 'active' | 'blocked' | 'ended'; created_at: string;
+  members: Array<{ id: string; user_id: string; username: string; cups_count: number; is_admin: boolean; joined_at: string }>;
+  recent_activity: Array<{ id: string; action: string; delta: number; previous_count: number; new_count: number; created_at: string; username: string }>;
 };
 
 function readableError(error: unknown): string {
@@ -86,6 +91,7 @@ export default function App() {
   const [joiningParty, setJoiningParty] = useState(false);
   const [globalAdminPanel, setGlobalAdminPanel] = useState(false);
   const [globalOverview, setGlobalOverview] = useState<AdminOverview | null>(null);
+  const [adminPartyDetail, setAdminPartyDetail] = useState<AdminPartyDetail | null>(null);
   const [globalLoading, setGlobalLoading] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
 
@@ -358,6 +364,24 @@ export default function App() {
     }
   }
 
+  async function inspectAdminParty(partyId: string) {
+    if (!supabase || !globalAdmin) return;
+    if (adminPartyDetail?.id === partyId) {
+      setAdminPartyDetail(null);
+      return;
+    }
+    setGlobalLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('platform_admin_party_detail', { p_party_id: partyId });
+      if (error) throw error;
+      setAdminPartyDetail(data as AdminPartyDetail);
+    } catch (error) {
+      msg(readableError(error));
+    } finally {
+      setGlobalLoading(false);
+    }
+  }
+
   async function changePartyStatus(partyId: string, status: 'active' | 'blocked' | 'ended') {
     if (!supabase || !globalAdmin) return;
     const label = status === 'ended' ? 'encerrar' : status === 'blocked' ? 'bloquear' : 'reativar';
@@ -442,7 +466,8 @@ export default function App() {
 
   if (user && globalAdminPanel && globalAdmin) {
     const filteredUsers = (globalOverview?.users ?? []).filter(item =>
-      item.username.toLocaleLowerCase('pt-BR').includes(globalQuery.toLocaleLowerCase('pt-BR'))
+      item.username.toLocaleLowerCase('pt-BR').includes(globalQuery.toLocaleLowerCase('pt-BR')) ||
+      item.party_names.some(name => name.toLocaleLowerCase('pt-BR').includes(globalQuery.toLocaleLowerCase('pt-BR')))
     );
     const filteredParties = (globalOverview?.parties ?? []).filter(item =>
       item.name.toLocaleLowerCase('pt-BR').includes(globalQuery.toLocaleLowerCase('pt-BR'))
@@ -471,6 +496,7 @@ export default function App() {
             <div className="global-party-main"><b>{party.name}</b><small>{party.member_count} participantes · {party.cups_total} copos · criada em {new Date(party.created_at).toLocaleDateString('pt-BR')}</small></div>
             <span className={'status-pill ' + party.status}>{party.status === 'active' ? 'ATIVA' : party.status === 'blocked' ? 'BLOQUEADA' : 'ENCERRADA'}</span>
             <div className="global-actions">
+              <button disabled={globalLoading} onClick={() => void inspectAdminParty(party.id)}><Users/> {adminPartyDetail?.id === party.id ? 'Fechar detalhes' : 'Participantes'}</button>
               {party.status === 'active' && <><button disabled={busy} onClick={() => changePartyStatus(party.id,'blocked')}><Lock/> Bloquear</button><button disabled={busy} onClick={() => changePartyStatus(party.id,'ended')}><Ban/> Encerrar</button></>}
               {party.status === 'blocked' && <><button disabled={busy} onClick={() => changePartyStatus(party.id,'active')}><Unlock/> Reativar</button><button disabled={busy} onClick={() => changePartyStatus(party.id,'ended')}><Ban/> Encerrar</button></>}
               {party.status === 'ended' && <small>Somente consulta</small>}
@@ -478,11 +504,25 @@ export default function App() {
           </article>)}
           {filteredParties.length === 0 && <p>Nenhuma festa encontrada.</p>}
         </section>
+        {adminPartyDetail && <section className="global-panel global-party-detail">
+          <h2><Users/> {adminPartyDetail.name} <small>{adminPartyDetail.members.length} participantes</small></h2>
+          <div className="global-table-head global-member-head"><span>PARTICIPANTE</span><span>COPOS</span><span>PERFIL</span></div>
+          {adminPartyDetail.members.map(member => <article className="global-member-row" key={member.id}>
+            <b>{member.username}</b><strong>{member.cups_count}</strong><span>{member.is_admin ? 'ADMIN DA FESTA' : 'PARTICIPANTE'}</span>
+          </article>)}
+          {adminPartyDetail.members.length === 0 && <p>Esta festa ainda não possui participantes.</p>}
+          <h3>Histórico recente da festa</h3>
+          {adminPartyDetail.recent_activity.map(item => <article className="global-activity-row" key={item.id}>
+            <div><b>{item.username}</b><small>{item.action} · {item.previous_count} → {item.new_count} copos</small></div>
+            <time>{new Date(item.created_at).toLocaleString('pt-BR')}</time>
+          </article>)}
+          {adminPartyDetail.recent_activity.length === 0 && <p>Sem movimentações registradas.</p>}
+        </section>}
         <section className="global-panel">
           <h2><Users/> USUÁRIOS <small>{filteredUsers.length} resultados</small></h2>
           <div className="global-table-head"><span>APELIDO</span><span>FESTAS</span><span>COPOS</span></div>
           {filteredUsers.map(item => <article className="global-user-row" key={item.user_id}>
-            <b>{item.username}</b><span>{item.party_count}</span><strong>{item.cups_total}</strong>
+            <div><b>{item.username}</b><small>{item.party_names.length ? item.party_names.join(' · ') : 'Ainda não participa de festas'}</small></div><span>{item.party_count}</span><strong>{item.cups_total}</strong>
           </article>)}
           {filteredUsers.length === 0 && <p>Nenhum usuário encontrado.</p>}
         </section>
