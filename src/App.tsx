@@ -146,7 +146,8 @@ export default function App() {
 
   async function loadRoster(partyId: string) {
     if (!supabase || !partyId) return;
-    const { data, error } = await supabase
+    const client = supabase;
+    const { data, error } = await client
       .from('party_members')
       .select('id,user_id,party_id,username,cups_count,is_admin')
       .eq('party_id', partyId)
@@ -159,8 +160,8 @@ export default function App() {
       return;
     }
     const [profileResult, progressResult] = await Promise.all([
-      supabase.from('user_profiles').select('user_id,avatar_path').in('user_id', userIds),
-      supabase.from('user_cup_progress').select('user_id,total_cups').in('user_id', userIds),
+      client.from('user_profiles').select('user_id,avatar_path').in('user_id', userIds),
+      client.from('user_cup_progress').select('user_id,total_cups').in('user_id', userIds),
     ]);
     if (profileResult.error) throw profileResult.error;
     if (progressResult.error) throw progressResult.error;
@@ -170,7 +171,7 @@ export default function App() {
       const avatarPath = avatarByUser.get(player.user_id);
       let avatarUrl: string | null = null;
       if (avatarPath) {
-        const { data: signed, error: signedError } = await supabase.storage
+        const { data: signed, error: signedError } = await client.storage
           .from('profile-avatars').createSignedUrl(avatarPath, 3600);
         if (signedError) console.warn('[Party of the Beach] Não foi possível gerar URL da foto:', signedError);
         else avatarUrl = signed?.signedUrl ?? null;
