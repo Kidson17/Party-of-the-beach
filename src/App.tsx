@@ -763,6 +763,9 @@ export default function App() {
         <b>{me.username}</b>
         <span>{players.find(player => player.user_id === user.id)?.global_cups ?? 0} copos acumulados em todas as festas</span>
         <strong>NÍVEL {cupLevel(players.find(player => player.user_id === user.id)?.global_cups ?? 0) || '0'} / 6</strong>
+        <span>{nextCupMilestone(players.find(player => player.user_id === user.id)?.global_cups ?? 0) !== null
+          ? 'FALTAM ' + (nextCupMilestone(players.find(player => player.user_id === user.id)?.global_cups ?? 0)! - (players.find(player => player.user_id === user.id)?.global_cups ?? 0)) + ' COPOS PARA A PRÓXIMA EVOLUÇÃO'
+          : 'TODOS OS NÍVEIS CONQUISTADOS'}</span>
       </div>
     </section>
     {me.parties?.status && me.parties.status !== 'active' && <div className="party-status-notice">{me.parties.status === 'blocked' ? 'Esta festa está temporariamente bloqueada. A contagem de copos está pausada.' : 'Esta festa foi encerrada. O histórico está disponível apenas para consulta.'}</div>}
