@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import confetti from 'canvas-confetti';
 import { Waves, Trophy, Crown, Plus, Minus, LogOut, Shield, Eye, EyeOff, Users, ArrowLeft, PartyPopper, Search, RefreshCw, Lock, Unlock, Ban, Activity, LayoutDashboard } from 'lucide-react';
 import { supabase, supabaseConfigError } from './lib/supabase';
@@ -10,6 +10,8 @@ type Player = {
   username: string;
   cups_count: number;
   is_admin: boolean;
+  global_cups: number;
+  avatar_url: string | null;
 };
 type PartyMembership = Player & {
   joined_at: string;
@@ -28,6 +30,16 @@ type AdminPartyDetail = {
   members: Array<{ id: string; user_id: string; username: string; cups_count: number; is_admin: boolean; joined_at: string }>;
   recent_activity: Array<{ id: string; action: string; delta: number; previous_count: number; new_count: number; created_at: string; username: string }>;
 };
+
+const CUP_MILESTONES = [1, 5, 15, 30, 50, 100];
+
+function cupLevel(total: number): number {
+  return CUP_MILESTONES.reduce((level, milestone, index) => total >= milestone ? index + 1 : level, 0);
+}
+
+function nextCupMilestone(total: number): number | null {
+  return CUP_MILESTONES.find(milestone => total < milestone) ?? null;
+}
 
 function readableError(error: unknown): string {
   if (typeof error === 'string') {
@@ -96,6 +108,7 @@ export default function App() {
   const [globalQuery, setGlobalQuery] = useState('');
   const [newPartyName, setNewPartyName] = useState('');
   const [createdPartyCode, setCreatedPartyCode] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
 
   const me = memberships.find(item => item.party_id === selectedPartyId) ?? null;
   const activePartyName = me?.parties?.name ?? 'Minha festa';
@@ -139,7 +152,79 @@ export default function App() {
       .eq('party_id', partyId)
       .order('cups_count', { ascending: false });
     if (error) throw error;
-    setPlayers((data ?? []) as Player[]);
+    const roster = (data ?? []) as Array<Omit<Player, 'global_cups' | 'avatar_url'>>;
+    const userIds = [...new Set(roster.map(player => player.user_id))];
+    if (userIds.length === 0) {
+      setPlayers([]);
+      return;
+    }
+    const [profileResult, progressResult] = await Promise.all([
+      supabase.from('user_profiles').select('user_id,avatar_path').in('user_id', userIds),
+      supabase.from('user_cup_progress').select('user_id,total_cups').in('user_id', userIds),
+    ]);
+    if (profileResult.error) throw profileResult.error;
+    if (progressResult.error) throw progressResult.error;
+    const avatarByUser = new Map((profileResult.data ?? []).map(row => [row.user_id, row.avatar_path]));
+    const progressByUser = new Map((progressResult.data ?? []).map(row => [row.user_id, Number(row.total_cups ?? 0)]));
+    const enriched = await Promise.all(roster.map(async player => {
+      const avatarPath = avatarByUser.get(player.user_id);
+      let avatarUrl: string | null = null;
+      if (avatarPath) {
+        const { data: signed, error: signedError } = await supabase.storage
+          .from('profile-avatars').createSignedUrl(avatarPath, 3600);
+        if (signedError) console.warn('[Party of the Beach] Não foi possível gerar URL da foto:', signedError);
+        else avatarUrl = signed?.signedUrl ?? null;
+      }
+      return {
+        ...player,
+        global_cups: progressByUser.get(player.user_id) ?? 0,
+        avatar_url: avatarUrl,
+      };
+    }));
+    setPlayers(enriched);
+  }
+
+  async function uploadProfileAvatar(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !supabase || !user) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      msg('Use uma imagem JPG, PNG ou WEBP.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      msg('A foto deve ter no máximo 2 MB.');
+      return;
+    }
+    const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+    const path = user.id + '/' + crypto.randomUUID() + '.' + extension;
+    setAvatarBusy(true);
+    try {
+      const { data: previous } = await supabase.from('user_profiles')
+        .select('avatar_path').eq('user_id', user.id).maybeSingle();
+      const { data: uploaded, error: uploadError } = await supabase.storage
+        .from('profile-avatars').upload(path, file, {
+          contentType: file.type, cacheControl: '3600', upsert: false,
+        });
+      if (uploadError) throw uploadError;
+      const { error: profileError } = await supabase.from('user_profiles').upsert({
+        user_id: user.id, avatar_path: uploaded.path, updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id' });
+      if (profileError) {
+        await supabase.storage.from('profile-avatars').remove([uploaded.path]);
+        throw profileError;
+      }
+      if (previous?.avatar_path && previous.avatar_path !== uploaded.path) {
+        const { error: removeError } = await supabase.storage.from('profile-avatars').remove([previous.avatar_path]);
+        if (removeError) console.warn('[Party of the Beach] Foto antiga não removida:', removeError);
+      }
+      if (me?.party_id) await loadRoster(me.party_id);
+      msg('Foto de perfil atualizada! Ela ficará visível para participantes das suas festas.');
+    } catch (error) {
+      msg(readableError(error));
+    } finally {
+      setAvatarBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -666,17 +751,31 @@ export default function App() {
       <button aria-label="Sair" onClick={logout}><LogOut/></button>
     </header>
     <div className="party-toolbar"><span><PartyPopper/> {activePartyName}</span><button onClick={() => setJoiningParty(true)}><Plus/> OUTRA FESTA</button></div>
+    <section className="profile-strip">
+      <label className="avatar-picker">
+        {players.find(player => player.user_id === user.id)?.avatar_url
+          ? <img src={players.find(player => player.user_id === user.id)?.avatar_url ?? ''} alt="Sua foto de perfil" />
+          : <span className="player-avatar avatar-fallback">{me.username.slice(0,1).toUpperCase()}</span>}
+        <span>{avatarBusy ? 'ENVIANDO...' : 'ALTERAR FOTO'}</span>
+        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} disabled={avatarBusy}/>
+      </label>
+      <div className="profile-progression">
+        <b>{me.username}</b>
+        <span>{players.find(player => player.user_id === user.id)?.global_cups ?? 0} copos acumulados em todas as festas</span>
+        <strong>NÍVEL {cupLevel(players.find(player => player.user_id === user.id)?.global_cups ?? 0) || '0'} / 6</strong>
+      </div>
+    </section>
     {me.parties?.status && me.parties.status !== 'active' && <div className="party-status-notice">{me.parties.status === 'blocked' ? 'Esta festa está temporariamente bloqueada. A contagem de copos está pausada.' : 'Esta festa foi encerrada. O histórico está disponível apenas para consulta.'}</div>}
     <section className="hero"><small>A NOITE É NOSSA</small><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>✦ BEACH PARTY • LIVE RANKING ✦</p></section>
     <h2><Trophy/> PÓDIO DA NOITE <i>AO VIVO</i></h2>
     <section className="podium">{[sorted[1], sorted[0], sorted[2]].map((player, index) => {
       const position = [2, 1, 3][index];
-      return <div className={'pod p' + position} key={position}>{player ? <><div className="medal">{position === 1 ? <Crown/> : <Trophy/>}</div><button className="podcard" onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><strong>{player.username}</strong><big>🥤 {player.cups_count}</big><small>{position}º LUGAR</small></button></> : <div className="podcard">Aguardando jogador</div>}</div>;
+      return <div className={'pod p' + position} key={position}>{player ? <><div className="medal">{position === 1 ? <Crown/> : <Trophy/>}</div><button className="podcard" onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><span className="player-identity">{player.avatar_url ? <img className="player-avatar" src={player.avatar_url} alt="" /> : <span className="player-avatar avatar-fallback">{player.username.slice(0,1).toUpperCase()}</span>}<strong>{player.username}</strong></span><big>🥤 {player.cups_count}</big><small>{position}º LUGAR · NÍVEL {cupLevel(player.global_cups) || '—'}</small></button></> : <div className="podcard">Aguardando jogador</div>}</div>;
     })}</section>
     <h2>RANKING GERAL <i>{players.length} JOGADORES</i></h2>
-    <section className="list">{sorted.slice(3).map((player, index) => <button key={player.id} onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><b>{index + 4}º</b>{player.username}<strong>🥤 {player.cups_count}</strong></button>)}</section>
+    <section className="list">{sorted.slice(3).map((player, index) => <button key={player.id} onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><b>{index + 4}º</b>{player.avatar_url ? <img className="player-avatar list-avatar" src={player.avatar_url} alt="" /> : <span className="player-avatar list-avatar avatar-fallback">{player.username.slice(0,1).toUpperCase()}</span>}<span className="ranking-player-name">{player.username}<small>NÍVEL {cupLevel(player.global_cups) || '—'} · {player.global_cups} COPOS GLOBAIS</small></span><strong>🥤 {player.cups_count}</strong></button>)}</section>
     {admin && me.is_admin && <section className="admin"><h3>PAINEL ADMINISTRADOR</h3><p>Selecione um jogador no pódio ou ranking para corrigir a contagem.</p><button onClick={() => setReset(true)}>Resetar ranking</button></section>}
-    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0 || me.parties?.status !== 'active'} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy || me.parties?.status !== 'active'} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
+    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar · NÍVEL {cupLevel(players.find(player => player.user_id === user.id)?.global_cups ?? 0) || '0'}</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0 || me.parties?.status !== 'active'} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy || me.parties?.status !== 'active'} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
     {toast && <aside role="alert">{toast}</aside>}
     {target && <div className="overlay"><section><button className="close" onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
     {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
