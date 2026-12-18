@@ -354,7 +354,10 @@ export default function App() {
       .on('postgres_changes', {
         event: '*', schema: 'public', table: 'party_members',
         filter: 'party_id=eq.' + selectedPartyId,
-      }, () => { void refresh(); })
+      }, payload => {
+        if (payload.eventType === 'INSERT' || payload.eventType === 'DELETE') void loadRoster(selectedPartyId);
+        else void refresh();
+      })
       .subscribe(status => {
         if (status === 'CHANNEL_ERROR') msg('Não foi possível ativar a atualização ao vivo. Atualize a página.');
       });
