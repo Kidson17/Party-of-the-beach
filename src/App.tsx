@@ -77,6 +77,73 @@ function translateError(message: string): string {
   return known[message] ?? message;
 }
 
+
+async function prepareAvatarFile(file: File): Promise<File> {
+  let bitmap: ImageBitmap | null = null;
+  let source: CanvasImageSource;
+  let width: number;
+  let height: number;
+  let objectUrl: string | null = null;
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      bitmap = await createImageBitmap(file);
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } else {
+      const image = new Image();
+      objectUrl = URL.createObjectURL(file);
+      image.src = objectUrl;
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('O iPhone/navegador não conseguiu abrir esta imagem. Tente exportá-la como JPG.'));
+      });
+      source = image;
+      width = image.naturalWidth;
+      height = image.naturalHeight;
+    }
+
+    const maxSide = 512;
+    const scale = Math.min(1, maxSide / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Não foi possível preparar a imagem neste navegador.');
+    context.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+    const toBlob = (quality: number) => new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Falha ao converter a foto. Tente uma imagem JPG.')), 'image/jpeg', quality);
+    });
+
+    let blob = await toBlob(0.84);
+    for (const quality of [0.76, 0.68, 0.58]) {
+      if (blob.size <= 1.8 * 1024 * 1024) break;
+      blob = await toBlob(quality);
+    }
+    if (blob.size > 1.8 * 1024 * 1024) {
+      const smaller = document.createElement('canvas');
+      smaller.width = 384;
+      smaller.height = 384;
+      const smallerContext = smaller.getContext('2d');
+      if (!smallerContext) throw new Error('Não foi possível reduzir a foto.');
+      const fit = Math.min(384 / width, 384 / height);
+      smaller.width = Math.max(1, Math.round(width * fit));
+      smaller.height = Math.max(1, Math.round(height * fit));
+      smallerContext.drawImage(source, 0, 0, smaller.width, smaller.height);
+      blob = await new Promise<Blob>((resolve, reject) => {
+        smaller.toBlob(result => result ? resolve(result) : reject(new Error('Falha ao finalizar a compressão da foto.')), 'image/jpeg', 0.65);
+      });
+    }
+    if (blob.size > 2 * 1024 * 1024) throw new Error('A foto continua acima de 2 MB mesmo após a compressão. Escolha outra imagem.');
+    return new File([blob], 'avatar-' + Date.now() + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+  } finally {
+    bitmap?.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export default function App() {
   const [user, setUser] = useState<any>(null);
   const [globalAdmin, setGlobalAdmin] = useState(false);
@@ -215,39 +282,32 @@ export default function App() {
     const input = event.currentTarget;
     const file = input.files?.[0];
     input.value = '';
-    setAvatarMessage('');
-    if (!file) {
-      setAvatarMessage('Nenhum arquivo foi selecionado. Tente novamente.');
-      return;
-    }
+    if (!file) return;
     if (!supabase || !user) {
       setAvatarMessage('Sua sessão não está pronta. Saia e entre novamente.');
       return;
     }
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      const format = file.type || 'formato não identificado';
-      setAvatarMessage('Formato não compatível (' + format + '). Envie JPG, PNG ou WEBP. No iPhone, escolha “Mais compatível” nas configurações da câmera ou converta a foto para JPG.');
+    if (!file.type.startsWith('image/') && !/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name)) {
+      setAvatarMessage('Este arquivo não parece ser uma imagem. Escolha uma foto da biblioteca.');
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setAvatarMessage('A foto tem ' + (file.size / 1024 / 1024).toFixed(1) + ' MB. O limite é 2 MB.');
-      return;
-    }
-    const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-    const path = user.id + '/' + crypto.randomUUID() + '.' + extension;
+
     setAvatarBusy(true);
-    setAvatarMessage('Preparando envio da foto...');
+    setAvatarMessage('Foto selecionada (' + (file.size / 1024 / 1024).toFixed(1) + ' MB). Preparando e comprimindo...');
     try {
+      const optimizedFile = await prepareAvatarFile(file);
+      setAvatarMessage('Foto otimizada para ' + (optimizedFile.size / 1024).toFixed(0) + ' KB. Enviando...');
+      const path = user.id + '/' + crypto.randomUUID() + '.jpg';
       const { data: previous, error: previousError } = await supabase.from('user_profiles')
         .select('avatar_path').eq('user_id', user.id).maybeSingle();
       if (previousError) throw previousError;
-      setAvatarMessage('Enviando foto para armazenamento seguro...');
+
       const { data: uploaded, error: uploadError } = await supabase.storage
-        .from('profile-avatars').upload(path, file, {
-          contentType: file.type, cacheControl: '3600', upsert: false,
+        .from('profile-avatars').upload(path, optimizedFile, {
+          contentType: 'image/jpeg', cacheControl: '3600', upsert: false,
         });
       if (uploadError) throw uploadError;
-      setAvatarMessage('Salvando foto no perfil...');
+
       const { error: profileError } = await supabase.from('user_profiles').upsert({
         user_id: user.id, avatar_path: uploaded.path, updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id' });
@@ -260,10 +320,10 @@ export default function App() {
         if (removeError) console.warn('[Party of the Beach] Foto antiga não removida:', removeError);
       }
       if (me?.party_id) await loadRoster(me.party_id);
-      setAvatarMessage('Foto atualizada com sucesso!');
+      setAvatarMessage('Foto de perfil atualizada com sucesso!');
     } catch (error) {
       console.error('[Party of the Beach] Falha ao atualizar foto:', error);
-      setAvatarMessage('Não foi possível enviar: ' + readableError(error));
+      setAvatarMessage('Não foi possível carregar a foto: ' + readableError(error));
     } finally {
       setAvatarBusy(false);
     }
@@ -873,7 +933,7 @@ export default function App() {
           ? <img src={players.find(player => player.user_id === user.id)?.avatar_url ?? ''} alt="Sua foto de perfil" />
           : <span className="player-avatar avatar-fallback">{me.username.slice(0,1).toUpperCase()}</span>}
         <span>{avatarBusy ? 'ENVIANDO...' : 'ALTERAR FOTO'}</span>
-        <input type="file" accept="image/*" onChange={uploadProfileAvatar} disabled={avatarBusy}/>
+        <input type="file" accept="image/*,.heic,.heif" onChange={uploadProfileAvatar} disabled={avatarBusy}/>
       </label>
       <div className="profile-progression">
         <b>{me.username}</b>
