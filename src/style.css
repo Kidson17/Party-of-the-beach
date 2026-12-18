@@ -143,3 +143,8 @@ header select{max-width:105px;min-width:72px;background:#102d35;color:#f8df9c;bo
 .ranking-player-name{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
 .ranking-player-name small{font-size:7px;letter-spacing:.4px;color:#86dcd2}
 @media(max-width:380px){.profile-strip{padding:8px}.avatar-picker>img,.avatar-picker>.player-avatar{width:46px;height:46px}.profile-progression b{font-size:14px}}
+
+.avatar-feedback{display:block!important;font-size:10px!important;line-height:1.4;color:#ffd58a!important;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.avatar-feedback.is-loading{color:#7ee0d5!important}
+.avatar-picker{touch-action:manipulation}
+.avatar-picker input{z-index:2}
