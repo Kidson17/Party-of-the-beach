@@ -181,3 +181,14 @@ header select{max-width:105px;min-width:72px;background:#102d35;color:#f8df9c;bo
 .cup-reward.level-6.unlocked .cup-reward-art img{filter:drop-shadow(0 0 8px #c4b5fd) drop-shadow(0 0 17px #8b5cf6)}
 .cup-evolution-note{margin:12px 2px 0;color:#9dbbb4;font-size:9px;line-height:1.5;text-align:center}
 @media(max-width:360px){.cup-evolution{padding:10px}.cup-evolution-grid{gap:6px}.cup-reward-art{height:88px}.cup-reward{padding:5px 4px 7px}}
+
+
+/* Cup evolution art used consistently in podium, ranking and counter dock */
+.cup-reward-art{height:88px}
+.cup-reward-art img{max-width:88%;max-height:88%}
+.cup-token{display:inline-block;width:24px;height:28px;object-fit:contain;vertical-align:middle;filter:drop-shadow(0 2px 4px #0008)}
+.podcard big{display:flex;align-items:center;justify-content:center;gap:5px}
+.list button>strong{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.dock>strong{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.dock .cup-token{width:27px;height:32px}
+@media(max-width:380px){.cup-reward-art{height:78px}.cup-token{width:21px;height:25px}.dock .cup-token{width:23px;height:28px}}
