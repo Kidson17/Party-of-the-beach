@@ -126,11 +126,13 @@ export default function App() {
     window.setTimeout(() => setToast(''), 5000);
   }
 
-  async function refreshMemberships(preferredMemberId?: string) {
+  async function refreshMemberships(preferredMemberId?: string, accountId: string | undefined = user?.id) {
     if (!supabase) return [];
+    if (!accountId) throw new Error('Sessão não identificada. Entre novamente.');
     const { data, error } = await supabase
       .from('party_members')
       .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name,status)')
+      .eq('user_id', accountId)
       .order('joined_at', { ascending: false });
     if (error) throw error;
     const rows = (data ?? []) as unknown as PartyMembership[];
@@ -306,6 +308,7 @@ export default function App() {
       supabase.rpc('my_account_username'),
       supabase.from('party_members')
         .select('id,party_id,user_id,username,cups_count,is_admin,joined_at,parties(name,status)')
+        .eq('user_id', user.id)
         .order('joined_at', { ascending: false }),
     ]).then(([adminResult, usernameResult, membershipResult]) => {
       if (!active) return;
@@ -421,7 +424,7 @@ export default function App() {
           });
           if (joinError) throw joinError;
           setUser(data.session.user);
-          await refreshMemberships(memberId as string);
+          await refreshMemberships(memberId as string, data.session.user.id);
           msg('Conta criada e vinculada à festa! 🏖️');
         } else {
           setMode('login');
