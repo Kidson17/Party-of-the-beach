@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import confetti from 'canvas-confetti';
 import { Waves, Trophy, Crown, Plus, Minus, LogOut, Shield, Eye, EyeOff, Users, ArrowLeft, PartyPopper, Search, RefreshCw, Lock, Unlock, Ban, Activity, LayoutDashboard } from 'lucide-react';
 import { supabase, supabaseConfigError } from './lib/supabase';
@@ -97,6 +97,7 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
   const [cupBusy, setCupBusy] = useState(false);
+  const rosterCountsRequest = useRef(0);
   const [target, setTarget] = useState<Player | null>(null);
   const [amount, setAmount] = useState('0');
   const [admin, setAdmin] = useState(false);
@@ -191,11 +192,14 @@ export default function App() {
   // Atualiza somente os números do ranking após mudanças de copos; preserva fotos e progresso já carregados.
   async function refreshRosterCounts(partyId: string) {
     if (!supabase || !partyId) return;
+    const requestId = ++rosterCountsRequest.current;
     const { data, error } = await supabase
       .from('party_members')
       .select('id,cups_count')
       .eq('party_id', partyId);
     if (error) throw error;
+    // Uma consulta antiga nunca pode sobrescrever uma reconciliação mais recente.
+    if (requestId !== rosterCountsRequest.current) return;
     const counts = new Map((data ?? []).map(row => [row.id, Number(row.cups_count ?? 0)]));
     setPlayers(current => current.map(player => counts.has(player.id)
       ? { ...player, cups_count: counts.get(player.id)! }
@@ -344,7 +348,8 @@ export default function App() {
     let active = true;
     const refresh = async () => {
       try {
-        await refreshRosterCounts(selectedPartyId);
+        // Carrega participantes, fotos e progresso ao entrar/trocar de festa.
+        await loadRoster(selectedPartyId);
       } catch (error) {
         if (active) msg(readableError(error));
       }
@@ -588,6 +593,8 @@ export default function App() {
     // Resposta visual instantânea: o banco confirma em paralelo.
     const previousCount = me.cups_count;
     const nextCount = Math.max(0, previousCount + delta);
+    // Invalida consultas de contagem iniciadas antes deste clique.
+    rosterCountsRequest.current += 1;
     const previousGlobal = players.find(player => player.user_id === me.user_id)?.global_cups ?? 0;
     setCupBusy(true);
     setPlayers(current => current.map(player => player.id === me.id
@@ -603,12 +610,19 @@ export default function App() {
     }
 
     try {
-      const { error } = await supabase.rpc('change_cups', {
+      const { data: confirmedCount, error } = await supabase.rpc('change_cups', {
         p_party_id: me.party_id, p_delta: delta,
       });
       if (error) throw error;
-      // Não refazemos o carregamento completo (fotos + URLs assinadas + progresso).
-      // O evento Realtime atualiza apenas as contagens dos participantes.
+      // O retorno da RPC é a contagem confirmada pelo banco; ela prevalece sobre o estado otimista.
+      const serverCount = Number(confirmedCount);
+      rosterCountsRequest.current += 1;
+      setPlayers(current => current.map(player => player.id === me.id
+        ? { ...player, cups_count: serverCount }
+        : player));
+      setMemberships(current => current.map(item => item.id === me.id
+        ? { ...item, cups_count: serverCount }
+        : item));
       msg(delta > 0 ? '+1 copo na conta! 🍻' : 'Copo removido.');
     } catch (error) {
       // Se o servidor rejeitar, recupera o valor verdadeiro e desfaz o otimismo.
