@@ -96,6 +96,7 @@ export default function App() {
   const [visible, setVisible] = useState(false);
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cupBusy, setCupBusy] = useState(false);
   const [target, setTarget] = useState<Player | null>(null);
   const [amount, setAmount] = useState('0');
   const [admin, setAdmin] = useState(false);
@@ -185,6 +186,23 @@ export default function App() {
       };
     }));
     setPlayers(enriched);
+  }
+
+  // Atualiza somente os números do ranking após mudanças de copos; preserva fotos e progresso já carregados.
+  async function refreshRosterCounts(partyId: string) {
+    if (!supabase || !partyId) return;
+    const { data, error } = await supabase
+      .from('party_members')
+      .select('id,cups_count')
+      .eq('party_id', partyId);
+    if (error) throw error;
+    const counts = new Map((data ?? []).map(row => [row.id, Number(row.cups_count ?? 0)]));
+    setPlayers(current => current.map(player => counts.has(player.id)
+      ? { ...player, cups_count: counts.get(player.id)! }
+      : player));
+    setMemberships(current => current.map(item => item.party_id === partyId && counts.has(item.id)
+      ? { ...item, cups_count: counts.get(item.id)! }
+      : item));
   }
 
   async function uploadProfileAvatar(event: ChangeEvent<HTMLInputElement>) {
@@ -326,7 +344,7 @@ export default function App() {
     let active = true;
     const refresh = async () => {
       try {
-        await loadRoster(selectedPartyId);
+        await refreshRosterCounts(selectedPartyId);
       } catch (error) {
         if (active) msg(readableError(error));
       }
@@ -561,24 +579,50 @@ export default function App() {
   }
 
   async function cup(delta: number) {
-    if (!supabase || !me) return;
-    setBusy(true);
+    if (!supabase || !me || cupBusy) return;
+    if (delta < 0 && me.cups_count <= 0) return;
+
+    // Resposta visual instantânea: o banco confirma em paralelo.
+    const previousCount = me.cups_count;
+    const nextCount = Math.max(0, previousCount + delta);
+    const previousGlobal = players.find(player => player.user_id === me.user_id)?.global_cups ?? 0;
+    setCupBusy(true);
+    setPlayers(current => current.map(player => player.id === me.id
+      ? { ...player, cups_count: nextCount, global_cups: delta > 0 ? previousGlobal + 1 : player.global_cups }
+      : player));
+    setMemberships(current => current.map(item => item.id === me.id
+      ? { ...item, cups_count: nextCount }
+      : item));
+
+    if (delta > 0) {
+      confetti({ particleCount: 60, spread: 70, origin: { y: 0.75 }, colors: ['#f5c75e', '#5de5dc', '#fff'] });
+      navigator.vibrate?.(35);
+    }
+
     try {
       const { error } = await supabase.rpc('change_cups', {
         p_party_id: me.party_id, p_delta: delta,
       });
       if (error) throw error;
-      await refreshMemberships(me.id);
-      await loadRoster(me.party_id);
-      if (delta > 0) {
-        confetti({ particleCount: 60, spread: 70, origin: { y: 0.75 }, colors: ['#f5c75e', '#5de5dc', '#fff'] });
-        navigator.vibrate?.(50);
-        msg('+1 copo na conta! 🍻');
-      } else msg('Copo removido.');
+      // Não refazemos o carregamento completo (fotos + URLs assinadas + progresso).
+      // O evento Realtime atualiza apenas as contagens dos participantes.
+      msg(delta > 0 ? '+1 copo na conta! 🍻' : 'Copo removido.');
     } catch (error) {
+      // Se o servidor rejeitar, recupera o valor verdadeiro e desfaz o otimismo.
+      try {
+        await refreshRosterCounts(me.party_id);
+      } catch (refreshError) {
+        console.error('[Party of the Beach] Falha ao reconciliar contagem:', refreshError);
+        setPlayers(current => current.map(player => player.id === me.id
+          ? { ...player, cups_count: previousCount, global_cups: previousGlobal }
+          : player));
+        setMemberships(current => current.map(item => item.id === me.id
+          ? { ...item, cups_count: previousCount }
+          : item));
+      }
       msg(readableError(error));
     } finally {
-      setBusy(false);
+      setCupBusy(false);
     }
   }
 
@@ -831,7 +875,7 @@ export default function App() {
     <h2>RANKING GERAL <i>{players.length} JOGADORES</i></h2>
     <section className="list">{sorted.slice(3).map((player, index) => <button key={player.id} onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><b>{index + 4}º</b>{player.avatar_url ? <img className="player-avatar list-avatar" src={player.avatar_url} alt="" /> : <span className="player-avatar list-avatar avatar-fallback">{player.username.slice(0,1).toUpperCase()}</span>}<span className="ranking-player-name">{player.username}<small>NÍVEL {cupLevel(player.global_cups) || '—'} · {player.global_cups} COPOS GLOBAIS</small></span><strong>🥤 {player.cups_count}</strong></button>)}</section>
     {admin && me.is_admin && <section className="admin"><h3>PAINEL ADMINISTRADOR</h3><p>Selecione um jogador no pódio ou ranking para corrigir a contagem.</p><button onClick={() => setReset(true)}>Resetar ranking</button></section>}
-    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar · NÍVEL {cupLevel(players.find(player => player.user_id === user.id)?.global_cups ?? 0) || '0'}</small></div><strong>🥤 {me.cups_count}</strong><button disabled={busy || me.cups_count === 0 || me.parties?.status !== 'active'} onClick={() => cup(-1)}><Minus/></button><button className="add" disabled={busy || me.parties?.status !== 'active'} onClick={() => cup(1)}><Plus/> ADICIONAR COPO</button></section>
+    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar · NÍVEL {cupLevel(players.find(player => player.user_id === user.id)?.global_cups ?? 0) || '0'}</small></div><strong>🥤 {me.cups_count}</strong><button disabled={cupBusy || busy || me.cups_count === 0 || me.parties?.status !== 'active'} onClick={() => cup(-1)} aria-label="Remover um copo"><Minus/></button><button className="add" disabled={cupBusy || busy || me.parties?.status !== 'active'} onClick={() => cup(1)}><Plus/> {cupBusy ? 'REGISTRANDO...' : 'ADICIONAR COPO'}</button></section>
     {toast && <aside role="alert">{toast}</aside>}
     {target && <div className="overlay"><section><button className="close" onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
     {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
