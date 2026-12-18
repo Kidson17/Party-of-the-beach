@@ -109,6 +109,7 @@ export default function App() {
   const [newPartyName, setNewPartyName] = useState('');
   const [createdPartyCode, setCreatedPartyCode] = useState('');
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarMessage, setAvatarMessage] = useState('');
 
   const me = memberships.find(item => item.party_id === selectedPartyId) ?? null;
   const activePartyName = me?.parties?.name ?? 'Minha festa';
@@ -186,28 +187,42 @@ export default function App() {
   }
 
   async function uploadProfileAvatar(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file || !supabase || !user) return;
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    setAvatarMessage('');
+    if (!file) {
+      setAvatarMessage('Nenhum arquivo foi selecionado. Tente novamente.');
+      return;
+    }
+    if (!supabase || !user) {
+      setAvatarMessage('Sua sessão não está pronta. Saia e entre novamente.');
+      return;
+    }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      msg('Use uma imagem JPG, PNG ou WEBP.');
+      const format = file.type || 'formato não identificado';
+      setAvatarMessage('Formato não compatível (' + format + '). Envie JPG, PNG ou WEBP. No iPhone, escolha “Mais compatível” nas configurações da câmera ou converta a foto para JPG.');
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      msg('A foto deve ter no máximo 2 MB.');
+      setAvatarMessage('A foto tem ' + (file.size / 1024 / 1024).toFixed(1) + ' MB. O limite é 2 MB.');
       return;
     }
     const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
     const path = user.id + '/' + crypto.randomUUID() + '.' + extension;
     setAvatarBusy(true);
+    setAvatarMessage('Preparando envio da foto...');
     try {
-      const { data: previous } = await supabase.from('user_profiles')
+      const { data: previous, error: previousError } = await supabase.from('user_profiles')
         .select('avatar_path').eq('user_id', user.id).maybeSingle();
+      if (previousError) throw previousError;
+      setAvatarMessage('Enviando foto para armazenamento seguro...');
       const { data: uploaded, error: uploadError } = await supabase.storage
         .from('profile-avatars').upload(path, file, {
           contentType: file.type, cacheControl: '3600', upsert: false,
         });
       if (uploadError) throw uploadError;
+      setAvatarMessage('Salvando foto no perfil...');
       const { error: profileError } = await supabase.from('user_profiles').upsert({
         user_id: user.id, avatar_path: uploaded.path, updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id' });
@@ -220,9 +235,10 @@ export default function App() {
         if (removeError) console.warn('[Party of the Beach] Foto antiga não removida:', removeError);
       }
       if (me?.party_id) await loadRoster(me.party_id);
-      msg('Foto de perfil atualizada! Ela ficará visível para participantes das suas festas.');
+      setAvatarMessage('Foto atualizada com sucesso!');
     } catch (error) {
-      msg(readableError(error));
+      console.error('[Party of the Beach] Falha ao atualizar foto:', error);
+      setAvatarMessage('Não foi possível enviar: ' + readableError(error));
     } finally {
       setAvatarBusy(false);
     }
@@ -758,7 +774,7 @@ export default function App() {
           ? <img src={players.find(player => player.user_id === user.id)?.avatar_url ?? ''} alt="Sua foto de perfil" />
           : <span className="player-avatar avatar-fallback">{me.username.slice(0,1).toUpperCase()}</span>}
         <span>{avatarBusy ? 'ENVIANDO...' : 'ALTERAR FOTO'}</span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" onChange={uploadProfileAvatar} disabled={avatarBusy}/>
+        <input type="file" accept="image/*" onChange={uploadProfileAvatar} disabled={avatarBusy}/>
       </label>
       <div className="profile-progression">
         <b>{me.username}</b>
@@ -767,6 +783,7 @@ export default function App() {
         <span>{nextCupMilestone(players.find(player => player.user_id === user.id)?.global_cups ?? 0) !== null
           ? 'FALTAM ' + (nextCupMilestone(players.find(player => player.user_id === user.id)?.global_cups ?? 0)! - (players.find(player => player.user_id === user.id)?.global_cups ?? 0)) + ' COPOS PARA A PRÓXIMA EVOLUÇÃO'
           : 'TODOS OS NÍVEIS CONQUISTADOS'}</span>
+        {avatarMessage && <span className={avatarBusy ? 'avatar-feedback is-loading' : 'avatar-feedback'} role="status" aria-live="polite">{avatarMessage}</span>}
       </div>
     </section>
     {me.parties?.status && me.parties.status !== 'active' && <div className="party-status-notice">{me.parties.status === 'blocked' ? 'Esta festa está temporariamente bloqueada. A contagem de copos está pausada.' : 'Esta festa foi encerrada. O histórico está disponível apenas para consulta.'}</div>}
