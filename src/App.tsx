@@ -108,6 +108,7 @@ export default function App() {
   const [globalQuery, setGlobalQuery] = useState('');
   const [newPartyName, setNewPartyName] = useState('');
   const [createdPartyCode, setCreatedPartyCode] = useState('');
+  const [rotatedPartyCode, setRotatedPartyCode] = useState<{ name: string; code: string } | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarMessage, setAvatarMessage] = useState('');
 
@@ -495,6 +496,33 @@ export default function App() {
     catch { msg('Não foi possível copiar automaticamente. Selecione e copie o código exibido.'); }
   }
 
+  async function rotateGlobalPartyCode(partyId: string) {
+    if (!supabase || !globalAdmin) return;
+    const party = globalOverview?.parties.find(item => item.id === partyId);
+    if (!party) return;
+    if (!window.confirm('Gerar um novo código para a festa "' + party.name + '"? O código anterior deixará de funcionar imediatamente.')) return;
+    setBusy(true);
+    setRotatedPartyCode(null);
+    try {
+      const { data, error } = await supabase.rpc('platform_admin_rotate_party_code', { p_party_id: partyId });
+      if (error) throw error;
+      const result = data as { name: string; join_code: string };
+      setRotatedPartyCode({ name: result.name, code: result.join_code });
+      msg('Novo código gerado. Compartilhe-o com os participantes autorizados.');
+      await refreshGlobalAdmin();
+    } catch (error) {
+      msg(readableError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyRotatedPartyCode() {
+    if (!rotatedPartyCode?.code) return;
+    try { await navigator.clipboard.writeText(rotatedPartyCode.code); msg('Novo código copiado!'); }
+    catch { msg('Não foi possível copiar automaticamente. Selecione e copie o código exibido.'); }
+  }
+
   async function inspectAdminParty(partyId: string) {
     if (!supabase || !globalAdmin) return;
     if (adminPartyDetail?.id === partyId) {
@@ -589,6 +617,7 @@ export default function App() {
       setGlobalOverview(null);
       setAdminPartyDetail(null);
       setCreatedPartyCode('');
+    setRotatedPartyCode(null);
       setNewPartyName('');
       setMode('login');
     }
@@ -649,12 +678,18 @@ export default function App() {
             <span className={'status-pill ' + party.status}>{party.status === 'active' ? 'ATIVA' : party.status === 'blocked' ? 'BLOQUEADA' : 'ENCERRADA'}</span>
             <div className="global-actions">
               <button disabled={globalLoading} onClick={() => void inspectAdminParty(party.id)}><Users/> {adminPartyDetail?.id === party.id ? 'Fechar detalhes' : 'Participantes'}</button>
+              <button disabled={busy} onClick={() => void rotateGlobalPartyCode(party.id)}><RefreshCw/> Gerar novo código</button>
               {party.status === 'active' && <><button disabled={busy} onClick={() => changePartyStatus(party.id,'blocked')}><Lock/> Bloquear</button><button disabled={busy} onClick={() => changePartyStatus(party.id,'ended')}><Ban/> Encerrar</button></>}
               {party.status === 'blocked' && <><button disabled={busy} onClick={() => changePartyStatus(party.id,'active')}><Unlock/> Reativar</button><button disabled={busy} onClick={() => changePartyStatus(party.id,'ended')}><Ban/> Encerrar</button></>}
               {party.status === 'ended' && <small>Somente consulta</small>}
             </div>
           </article>)}
           {filteredParties.length === 0 && <p>Nenhuma festa encontrada.</p>}
+          {rotatedPartyCode && <div className="created-party-code">
+            <div><small>NOVO CÓDIGO DE ACESSO · {rotatedPartyCode.name.toUpperCase()}</small><strong>{rotatedPartyCode.code}</strong></div>
+            <button type="button" onClick={copyRotatedPartyCode}>COPIAR CÓDIGO</button>
+            <button type="button" className="dismiss-code" onClick={() => setRotatedPartyCode(null)} aria-label="Fechar código">✕</button>
+          </div>}
         </section>
         {adminPartyDetail && <section className="global-panel global-party-detail">
           <h2><Users/> {adminPartyDetail.name} <small>{adminPartyDetail.members.length} participantes</small></h2>
