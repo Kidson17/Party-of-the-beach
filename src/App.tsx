@@ -37,6 +37,17 @@ function cupLevel(total: number): number {
   return CUP_MILESTONES.reduce((level, milestone, index) => total >= milestone ? index + 1 : level, 0);
 }
 
+const CUP_IMAGES = ['level-1-gnt.webp', 'level-2-red.webp', 'level-3-green.webp', 'level-4-black.webp', 'level-5-gold.webp', 'level-6-crystal.webp'];
+
+function cupImage(total: number): string {
+  const level = Math.max(1, cupLevel(total));
+  return import.meta.env.BASE_URL + 'cup-assets/' + CUP_IMAGES[level - 1];
+}
+
+function CupToken({ total, className = '' }: { total: number; className?: string }) {
+  return <img className={'cup-token ' + className} src={cupImage(total)} alt={'Taça nível ' + (Math.max(1, cupLevel(total)))} loading="lazy"/>;
+}
+
 function nextCupMilestone(total: number): number | null {
   return CUP_MILESTONES.find(milestone => total < milestone) ?? null;
 }
@@ -992,12 +1003,12 @@ export default function App() {
     <h2><Trophy/> PÓDIO DA NOITE <i>AO VIVO</i></h2>
     <section className="podium">{[sorted[1], sorted[0], sorted[2]].map((player, index) => {
       const position = [2, 1, 3][index];
-      return <div className={'pod p' + position} key={position}>{player ? <><div className="medal">{position === 1 ? <Crown/> : <Trophy/>}</div><button className="podcard" onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><span className="player-identity">{player.avatar_url ? <img className="player-avatar" src={player.avatar_url} alt="" /> : <span className="player-avatar avatar-fallback">{player.username.slice(0,1).toUpperCase()}</span>}<strong>{player.username}</strong></span><big>🥤 {player.cups_count}</big><small>{position}º LUGAR · NÍVEL {cupLevel(player.global_cups) || '—'}</small></button></> : <div className="podcard">Aguardando jogador</div>}</div>;
+      return <div className={'pod p' + position} key={position}>{player ? <><div className="medal">{position === 1 ? <Crown/> : <Trophy/>}</div><button className="podcard" onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><span className="player-identity">{player.avatar_url ? <img className="player-avatar" src={player.avatar_url} alt="" /> : <span className="player-avatar avatar-fallback">{player.username.slice(0,1).toUpperCase()}</span>}<strong>{player.username}</strong></span><big><CupToken total={player.global_cups}/> {player.cups_count}</big><small>{position}º LUGAR · NÍVEL {cupLevel(player.global_cups) || '—'}</small></button></> : <div className="podcard">Aguardando jogador</div>}</div>;
     })}</section>
     <h2>RANKING GERAL <i>{players.length} JOGADORES</i></h2>
-    <section className="list">{sorted.slice(3).map((player, index) => <button key={player.id} onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><b>{index + 4}º</b>{player.avatar_url ? <img className="player-avatar list-avatar" src={player.avatar_url} alt="" /> : <span className="player-avatar list-avatar avatar-fallback">{player.username.slice(0,1).toUpperCase()}</span>}<span className="ranking-player-name">{player.username}<small>NÍVEL {cupLevel(player.global_cups) || '—'} · {player.global_cups} COPOS GLOBAIS</small></span><strong>🥤 {player.cups_count}</strong></button>)}</section>
+    <section className="list">{sorted.slice(3).map((player, index) => <button key={player.id} onClick={() => me.is_admin && (setTarget(player), setAmount(String(player.cups_count)))}><b>{index + 4}º</b>{player.avatar_url ? <img className="player-avatar list-avatar" src={player.avatar_url} alt="" /> : <span className="player-avatar list-avatar avatar-fallback">{player.username.slice(0,1).toUpperCase()}</span>}<span className="ranking-player-name">{player.username}<small>NÍVEL {cupLevel(player.global_cups) || '—'} · {player.global_cups} COPOS GLOBAIS</small></span><strong><CupToken total={player.global_cups}/> {player.cups_count}</strong></button>)}</section>
     {admin && me.is_admin && <section className="admin"><h3>PAINEL ADMINISTRADOR</h3><p>Selecione um jogador no pódio ou ranking para corrigir a contagem.</p><button onClick={() => setReset(true)}>Resetar ranking</button></section>}
-    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar · NÍVEL {cupLevel(players.find(player => player.user_id === user.id)?.global_cups ?? 0) || '0'}</small></div><strong>🥤 {me.cups_count}</strong><button disabled={cupBusy || busy || me.cups_count === 0 || me.parties?.status !== 'active'} onClick={() => cup(-1)} aria-label="Remover um copo"><Minus/></button><button className="add" disabled={cupBusy || busy || me.parties?.status !== 'active'} onClick={() => cup(1)}><Plus/> {cupBusy ? 'REGISTRANDO...' : 'ADICIONAR COPO'}</button></section>
+    <section className="dock"><div><small>SUA CONTAGEM</small><b>{me.username}</b><small>{sorted.findIndex(player => player.id === me.id) + 1}º lugar · NÍVEL {cupLevel(players.find(player => player.user_id === user.id)?.global_cups ?? 0) || '0'}</small></div><strong><CupToken total={myGlobalCups}/> {me.cups_count}</strong><button disabled={cupBusy || busy || me.cups_count === 0 || me.parties?.status !== 'active'} onClick={() => cup(-1)} aria-label="Remover um copo"><Minus/></button><button className="add" disabled={cupBusy || busy || me.parties?.status !== 'active'} onClick={() => cup(1)}><Plus/> {cupBusy ? 'REGISTRANDO...' : 'ADICIONAR COPO'}</button></section>
     {toast && <aside role="alert">{toast}</aside>}
     {target && <div className="overlay"><section><button className="close" onClick={() => setTarget(null)}>✕</button><h3>{target.username}</h3><label>Nova contagem</label><input type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)}/><button className="gold" disabled={busy} onClick={save}>SALVAR</button></section></div>}
     {reset && <div className="overlay"><section><h3>Resetar ranking?</h3><p>Todos os copos desta festa serão zerados e o reset ficará registrado.</p><button disabled={busy} onClick={async () => { setBusy(true); try { const { error } = await client.rpc('reset_party', { p_party_id: me.party_id }); if (error) throw error; await loadRoster(me.party_id); await refreshMemberships(me.id); msg('Ranking desta festa zerado.'); setReset(false); } catch (error) { msg(readableError(error)); } finally { setBusy(false); } }}>CONFIRMAR RESET</button><button onClick={() => setReset(false)}>Cancelar</button></section></div>}
