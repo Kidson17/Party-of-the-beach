@@ -148,3 +148,36 @@ header select{max-width:105px;min-width:72px;background:#102d35;color:#f8df9c;bo
 .avatar-feedback.is-loading{color:#7ee0d5!important}
 .avatar-picker{touch-action:manipulation}
 .avatar-picker input{z-index:2}
+
+
+/* Cup evolution collection */
+.cup-evolution{margin:15px 0 22px;padding:14px;border:1px solid #e6c36b55;border-radius:15px;background:linear-gradient(145deg,#ffffff12,#071820aa);box-shadow:inset 0 1px #ffffff12}
+.cup-evolution-heading{display:flex;align-items:end;justify-content:space-between;gap:8px}
+.cup-evolution-heading small{color:#7ee0d5;font-size:8px;font-weight:900;letter-spacing:1.8px}
+.cup-evolution-heading h2{margin:4px 0 10px;color:#f5d68d;font:700 17px Oswald;letter-spacing:.7px}
+.cup-evolution-heading>strong{color:#ffe19a;font:700 21px Oswald;white-space:nowrap}
+.cup-evolution-heading>strong span{color:#8eaaa4;font-size:12px}
+.cup-evolution-progress{height:6px;overflow:hidden;border-radius:20px;background:#ffffff18;margin:2px 0 14px}
+.cup-evolution-progress span{display:block;height:100%;border-radius:20px;background:linear-gradient(90deg,#54d9ce,#f5ce75);box-shadow:0 0 12px #65e1d5aa;transition:width .5s ease}
+.cup-evolution-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.cup-reward{min-width:0;position:relative;overflow:hidden;border:1px solid #ffffff20;border-radius:11px;background:linear-gradient(155deg,#ffffff12,#07151dcc);padding:7px 6px 9px;text-align:center;transition:transform .2s,border-color .2s,box-shadow .2s}
+.cup-reward-art{height:105px;position:relative;display:grid;place-items:center}
+.cup-reward-art img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 5px 9px #0009);transition:filter .25s,transform .25s}
+.cup-reward.locked .cup-reward-art img{filter:grayscale(1) brightness(.38) drop-shadow(0 4px 8px #000);opacity:.65}
+.cup-lock{position:absolute;inset:0;display:grid;place-items:center;font-size:22px;text-shadow:0 2px 8px #000}
+.cup-reward-meta{display:grid;gap:3px}
+.cup-reward-meta b{font:700 10px Oswald;letter-spacing:.4px;color:#f8e4b0}
+.cup-reward-meta small{font-size:7px;letter-spacing:1px;color:#8fded4;font-weight:900}
+.cup-reward-meta strong{font:700 9px 'DM Sans';color:#f3d18a}
+.cup-reward-meta em{font-style:normal;font-size:7px;font-weight:900;letter-spacing:.5px;color:#819894}
+.cup-reward.unlocked{border-color:#69d9cb66;box-shadow:inset 0 0 18px #4bd4c51a}
+.cup-reward.unlocked .cup-reward-art img{filter:drop-shadow(0 0 9px #f4d17a77)}
+.cup-reward.unlocked .cup-reward-meta em{color:#75e3d5}
+.cup-reward.current{border-color:#f2ce78;box-shadow:0 0 17px #e9bd5a44,inset 0 0 22px #e9bd5a20}
+.cup-reward.current .cup-reward-art img{filter:drop-shadow(0 0 13px #ffe09c);transform:translateY(-2px) scale(1.04)}
+.cup-reward.level-4.unlocked{box-shadow:0 0 13px #d7dbe044}
+.cup-reward.level-5.unlocked{border-color:#e7bd55;box-shadow:0 0 16px #f0c65b66,inset 0 0 20px #f0c65b22}
+.cup-reward.level-6.unlocked{border-color:#c8b8ff;box-shadow:0 0 20px #a78bfa77,inset 0 0 24px #a78bfa25}
+.cup-reward.level-6.unlocked .cup-reward-art img{filter:drop-shadow(0 0 8px #c4b5fd) drop-shadow(0 0 17px #8b5cf6)}
+.cup-evolution-note{margin:12px 2px 0;color:#9dbbb4;font-size:9px;line-height:1.5;text-align:center}
+@media(max-width:360px){.cup-evolution{padding:10px}.cup-evolution-grid{gap:6px}.cup-reward-art{height:88px}.cup-reward{padding:5px 4px 7px}}
