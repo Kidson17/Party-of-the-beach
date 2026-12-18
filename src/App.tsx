@@ -182,6 +182,7 @@ export default function App() {
   const [avatarMessage, setAvatarMessage] = useState('');
 
   const me = memberships.find(item => item.party_id === selectedPartyId) ?? null;
+  const myGlobalCups = players.find(player => player.user_id === user?.id)?.global_cups ?? 0;
   const activePartyName = me?.parties?.name ?? 'Minha festa';
   const sorted = useMemo(
     () => [...players].sort((a, b) => b.cups_count - a.cups_count || a.username.localeCompare(b.username)),
@@ -686,7 +687,21 @@ export default function App() {
       setMemberships(current => current.map(item => item.id === me.id
         ? { ...item, cups_count: serverCount }
         : item));
-      msg(delta > 0 ? '+1 copo na conta! 🍻' : 'Copo removido.');
+      // Reconcilia o total global confirmado pelo trigger do banco.
+      const { data: progress, error: progressError } = await supabase.from('user_cup_progress')
+        .select('total_cups').eq('user_id', me.user_id).maybeSingle();
+      if (progressError) throw progressError;
+      const confirmedGlobal = Number(progress?.total_cups ?? previousGlobal);
+      setPlayers(current => current.map(player => player.user_id === me.user_id
+        ? { ...player, global_cups: confirmedGlobal }
+        : player));
+      if (delta > 0 && CUP_MILESTONES.includes(confirmedGlobal) && confirmedGlobal > previousGlobal) {
+        confetti({ particleCount: 150, spread: 100, startVelocity: 38, origin: { y: 0.62 }, colors: ['#f5c75e', '#5de5dc', '#ffffff', '#c8a5ff'] });
+        navigator.vibrate?.([45, 35, 70]);
+        msg('EVOLUÇÃO DESBLOQUEADA! Nível ' + cupLevel(confirmedGlobal) + ' conquistado! ✨');
+      } else {
+        msg(delta > 0 ? '+1 copo na conta! 🍻' : 'Copo removido.');
+      }
     } catch (error) {
       // Se o servidor rejeitar, recupera o valor verdadeiro e desfaz o otimismo.
       try {
@@ -944,6 +959,33 @@ export default function App() {
           : 'TODOS OS NÍVEIS CONQUISTADOS'}</span>
         {avatarMessage && <span className={avatarBusy ? 'avatar-feedback is-loading' : 'avatar-feedback'} role="status" aria-live="polite">{avatarMessage}</span>}
       </div>
+    </section>
+    <section className="cup-evolution" aria-label="Coleção de evolução dos copos">
+      <div className="cup-evolution-heading">
+        <div><small>CONQUISTAS GLOBAIS</small><h2>EVOLUÇÃO DOS COPOS</h2></div>
+        <strong>{myGlobalCups} <span>/ 100</span></strong>
+      </div>
+      <div className="cup-evolution-progress" role="progressbar" aria-label="Progresso até a evolução máxima" aria-valuenow={Math.min(myGlobalCups, 100)} aria-valuemin={0} aria-valuemax={100}>
+        <span style={{ width: Math.min(myGlobalCups, 100) + '%' }} />
+      </div>
+      <div className="cup-evolution-grid">
+        {[
+          { level: 1, milestone: 1, name: 'G&T', image: 'level-1-gnt.webp', rarity: 'INICIAL' },
+          { level: 2, milestone: 5, name: 'RED', image: 'level-2-red.webp', rarity: 'INCOMUM' },
+          { level: 3, milestone: 15, name: 'GREEN', image: 'level-3-green.webp', rarity: 'RARA' },
+          { level: 4, milestone: 30, name: 'BLACK', image: 'level-4-black.webp', rarity: 'ÉPICA' },
+          { level: 5, milestone: 50, name: 'GOLD', image: 'level-5-gold.webp', rarity: 'LENDÁRIA' },
+          { level: 6, milestone: 100, name: 'CRYSTAL', image: 'level-6-crystal.webp', rarity: 'MÍTICA' },
+        ].map(item => {
+          const unlocked = myGlobalCups >= item.milestone;
+          const current = cupLevel(myGlobalCups) === item.level;
+          return <article key={item.level} className={'cup-reward level-' + item.level + (unlocked ? ' unlocked' : ' locked') + (current ? ' current' : '')}>
+            <div className="cup-reward-art"><img src={import.meta.env.BASE_URL + 'cup-assets/' + item.image} alt={unlocked ? 'Copo ' + item.name + ' desbloqueado' : 'Copo bloqueado: ' + item.name} loading="lazy"/>{!unlocked && <span className="cup-lock">🔒</span>}</div>
+            <div className="cup-reward-meta"><b>LVL {item.level} · {item.name}</b><small>{item.rarity}</small><strong>{item.milestone} {item.milestone === 1 ? 'COPO' : 'COPOS'}</strong><em>{unlocked ? current ? 'NÍVEL ATUAL' : 'DESBLOQUEADO' : 'BLOQUEADO'}</em></div>
+          </article>;
+        })}
+      </div>
+      <p className="cup-evolution-note">{myGlobalCups >= 100 ? 'Coleção completa. Você alcançou a evolução máxima!' : 'Cada copo registrado aumenta seu progresso global, em qualquer festa.'}</p>
     </section>
     {me.parties?.status && me.parties.status !== 'active' && <div className="party-status-notice">{me.parties.status === 'blocked' ? 'Esta festa está temporariamente bloqueada. A contagem de copos está pausada.' : 'Esta festa foi encerrada. O histórico está disponível apenas para consulta.'}</div>}
     <section className="hero"><small>A NOITE É NOSSA</small><h1>PARTY OF<br/><b>THE BEACH</b></h1><p>✦ BEACH PARTY • LIVE RANKING ✦</p></section>
